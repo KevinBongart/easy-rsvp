@@ -70,9 +70,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_100000) do
     t.float "spam_score"
     t.datetime "spam_decided_at"
     t.boolean "spam_verdict_hidden", default: false, null: false
+    t.bigint "public_number", default: -> { "((('x'::text || encode(gen_random_bytes(6), 'hex'::text)))::bit(48))::bigint" }, null: false
+    t.string "legacy_hashid", default: ""
     t.index ["created_at"], name: "index_events_on_created_at"
+    t.index ["legacy_hashid"], name: "index_events_on_legacy_hashid", unique: true, where: "((legacy_hashid)::text <> ''::text)"
+    t.index ["public_number"], name: "index_events_on_public_number", unique: true
     t.check_constraint "ends_at IS NULL OR starts_at IS NULL OR ends_at > starts_at", name: "events_schedule_ordered"
-    t.check_constraint "spam_at IS NULL AND (spam_source IS NULL OR spam_source::text = 'cleared'::text) OR spam_at IS NOT NULL AND (spam_source::text = ANY (ARRAY['operator'::character varying, 'automatic'::character varying]::text[]))", name: "events_spam_source_matches_spam_at"
+    t.check_constraint "spam_at IS NULL AND (spam_source IS NULL OR spam_source::text = 'cleared'::text) OR spam_at IS NOT NULL AND (spam_source::text = ANY (ARRAY['operator'::character varying::text, 'automatic'::character varying::text]))", name: "events_spam_source_matches_spam_at"
     t.check_constraint "starts_at IS NULL AND ends_at IS NULL AND time_zone IS NULL OR starts_at IS NOT NULL AND ends_at IS NOT NULL AND time_zone IS NOT NULL AND btrim(time_zone::text) <> ''::text", name: "events_schedule_complete"
     t.check_constraint "starts_at IS NULL OR ((starts_at AT TIME ZONE 'UTC'::text) AT TIME ZONE time_zone)::date = date AND ((ends_at AT TIME ZONE 'UTC'::text) AT TIME ZONE time_zone)::date = date", name: "events_schedule_matches_date"
   end

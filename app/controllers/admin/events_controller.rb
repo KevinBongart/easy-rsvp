@@ -69,13 +69,13 @@ module Admin
     end
 
     def mark_spam
-      event = Event.find_by_hashid!(event_hashid_from_param(params[:id]))
+      event = Event.find_by_link_id!(event_link_id_from_param(params[:id]))
       event.mark_as_spam!
       redirect_after_spam_change admin_events_path, notice: "“#{event.title}” was marked as spam."
     end
 
     def mark_not_spam
-      event = Event.find_by_hashid!(event_hashid_from_param(params[:id]))
+      event = Event.find_by_link_id!(event_link_id_from_param(params[:id]))
       event.mark_as_not_spam!
       redirect_after_spam_change admin_events_path(spam: "1"), notice: "“#{event.title}” is no longer marked as spam."
     end
