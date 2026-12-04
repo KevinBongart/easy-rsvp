@@ -99,7 +99,8 @@ one defect group at a time in priority-ordered commits. All now pass. The fixes 
 6. P1 Trix uploads: one document listener, local XHR state, and visible recovery for
    rejected files, network errors, timeouts, and malformed JSON responses.
 7. P2 publication and session state: unpublished guest writes are blocked;
-   successful deletion removes only the relevant ownership ID and drops empty keys.
+   successful deletion removes only the relevant ownership ID and drops empty keys
+   (ownership later moved to one capped list; see 1.9).
 8. P2 statistics: yearly/monthly counts and projections use creation timestamps;
    monthly numeric counts are computed once and the UI labels creation metrics.
 
@@ -479,6 +480,19 @@ provided; Bon App's accepted risks do not transfer.
   Jbuilder and Octicons were removed with the dormant email feature. Retained
   the live `Admin::EventsHelper`, framework Active Job configuration, and Trix.
 
+- [x] **1.9 P2 — Keep RSVP ownership from overflowing the session cookie.**
+  `OwnedRsvps` now keeps the 100 most recent RSVP hashids under one session key,
+  next to `ManagedEvents`; the worst case with both lists full measures about
+  2.9 KB of the 4 KB cookie at today's 7-character production hashids, and
+  3.1 KB at 8 characters, CSRF token and flash included. Old per-event keys
+  are folded into it on first read, so returning guests keep their delete
+  links.
+  Original finding (2026-11 review): every RSVP added a top-level session key
+  named after its event and nothing pruned them, so a browser that had answered
+  about 100 events raised `ActionDispatch::Cookies::CookieOverflow` (fewer for
+  organizers, who share the cookie with `ManagedEvents`). The RSVP was already
+  saved, so the guest saw an error page and a retry created a duplicate.
+
 ## Phase 2 — Security and privacy
 
 - [x] **2.1 P1 — Patch relevant dependency exposures and add audit coverage.**
@@ -516,8 +530,10 @@ provided; Bon App's accepted risks do not transfer.
   dependencies mean npm/Dependabot cannot track these checked-in JS copies.
 
 - [ ] **2.3 P1 — Keep organizer credentials out of URL logs.** Application
-  logger and Honeybadger notice redaction are implemented and covered by the
-  suite. Proxy
+  logger and Honeybadger notice redaction, including breadcrumbs, are
+  implemented and covered by the suite. Event descriptions (`body`) and guest
+  names (`name`) are filtered parameters. Scout trace URIs are redacted and
+  Scout error reports are off, leaving errors to Honeybadger. Proxy
   rollout and external collector verification remain; see
   [Organizer link privacy](ORGANIZER_LOG_PRIVACY.md). Original finding:
   Routes embed the credential in the path (`config/routes.rb:4`), and Rails'
@@ -555,8 +571,9 @@ provided; Bon App's accepted risks do not transfer.
   that the main pages load without violations. Public RSVPs, rich-text uploads
   (#1004) and organizer saves and publish toggles are rate limited per client;
   the organizer limit caps the paid Jev reviews one address can trigger, and
-  queued reviews skip text Jev has already scored (see AGENTS.md). Event creation is limited by `RecentEventCreation`. Admin Basic
-  Auth still has no app-level throttling.
+  queued reviews skip text Jev has already scored (see AGENTS.md). Event
+  creation is limited by `RecentEventCreation`. Admin Basic Auth still has no
+  app-level throttling.
   Original finding:
   No app-level throttling exists for event creation, public RSVPs, Basic Auth,
   uploads, or organizer-link mail. CSP and permissions-policy files are commented
@@ -765,13 +782,24 @@ provided; Bon App's accepted risks do not transfer.
   The new `db:pull_production` has strict local-target/confirmation guards,
   validated archives, backup retention, and fake-command recovery tests. Those
   are a useful foundation. `db:backup_production` now creates and downloads a
-  timestamped archive, checks its catalog, and reads the complete archive without
-  changing either database. This does not replace a real export/restore/recovery
+  timestamped archive, checks its catalog, reads the complete archive, and keeps
+  only a GPG-encrypted copy (`BACKUP_GPG_RECIPIENT`), without changing either
+  database; `db:restore_production_backup` decrypts one into development through
+  the same guarded replace-and-rollback path. Neither schedules backups or copies
+  them off the laptop, and neither replaces a real export/restore/recovery
   drill. PostgreSQL
   client/server compatibility, and concurrent local connection handling were
   not tested in this assessment. Run such checks only against deliberately
   disposable local databases and authorized production exports. Do not weaken
   the target guards to make a local rehearsal convenient.
+  2026-11-25 progress: the 2026-09-22 production archive (dumped by
+  PostgreSQL 15.1) restored without errors into a disposable PostgreSQL 18
+  cluster, with matching row counts for all 29 tables; current migrations and
+  the full suite ran against it. Client compatibility is now handled: the
+  database tasks prefer the newest installed client tools, since `pg_restore`
+  14 cannot read an 18 archive. CI moved to PostgreSQL 18, and
+  `docs/POSTGRESQL_UPGRADE.md` is the owner's production upgrade runbook.
+  Concurrent local connection handling remains untested.
 
 - [x] **7.4 P3 — Add a focused formatting and lint baseline.** Rails Omakase,
   ERB Lint's default rules, ESLint's recommended browser rules, and Stylelint's

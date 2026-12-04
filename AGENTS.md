@@ -28,8 +28,13 @@ model when applying the playbook's authentication and ownership guidance.
 - Public event URLs use a hashid plus a title slug.
 - Organizer URLs additionally carry `Event#admin_token`, generated as a UUID.
   Organizer actions must match both the event and its token.
-- Public RSVP deletion uses event-scoped session hashids. Organizer RSVP
-  mutations find the response through the token-authorized event's association.
+- Public RSVP deletion checks `OwnedRsvps`: the 100 most recent RSVP hashids
+  this browser created, under one session key so the 4 KB cookie cannot
+  overflow. Older per-event session keys are folded into it on first read and
+  deleted, so rolling back to a release that reads the per-event keys leaves
+  guests unable to delete RSVPs recorded since; organizers can still remove them.
+  Organizer RSVP mutations find the response through the token-authorized
+  event's association.
 - The cross-event `/admin/events` dashboard uses HTTP Basic authentication from
   `ADMIN_USER` and `ADMIN_PASSWORD`, applied directly by
   `Admin::EventsController`. The separately named `Organizer*Controller` classes
@@ -52,7 +57,7 @@ Verified against the repository on 2026-09-18; the version files remain authorit
 | --- | --- |
 | Runtime | Ruby as pinned in `.ruby-version`; Rails as resolved in `Gemfile.lock` |
 | Framework defaults | `config.load_defaults 8.1`, with a SHA-1 key-generator compatibility hold |
-| Database | PostgreSQL; `events_development`, `events_test`, `events_production` |
+| Database | PostgreSQL 18 in CI (`cimg/postgres:18.7`); production moves from 15.1 per `docs/POSTGRESQL_UPGRADE.md`; `events_development`, `events_test`, `events_production` |
 | UI | ERB, Simple Form, Bootstrap 5.3.8 |
 | Assets | Propshaft, dartsass-rails, jsbundling-rails/esbuild, Turbo, Stimulus, Action Text/Trix 2.1.19; browser packages locked with npm |
 | Storage | Active Storage; disk in development/test, S3 in production |
@@ -231,8 +236,9 @@ asset-compilation, and RSpec checks.
   open for every event. So a text edit always resets `spam_score` (written
   even when the loaded copy already reads nil, since a review may have landed
   meanwhile), and a job skips an event that already has a score
-  (`spam_review_needed?`), so a backlog of queued reviews collapses to one
-  call. Each text version that gets reviewed still costs a call (jobs usually
+  (`spam_review_needed?`), so a backlog of queued reviews collapses to about
+  one call per worker thread (jobs that start before any has scored all call).
+  Each text version that gets reviewed still costs a call (jobs usually
   start right after their save commits), so what bounds spending is the
   organizer rate limit (below).
   Errors fail open, so `SpamReviewStatus` (one row, `id = 1`) records Jev's
@@ -321,8 +327,8 @@ asset-compilation, and RSpec checks.
   `LIMITED_MESSAGE`) for RSVPs and organizer saves, JSON `{ error: }`
   for uploads, which `rich_text_controller.js` recognizes by status and
   explains under the editor. Organizer RSVP edits, viewing, and deletion are
-  token-gated and not limited, so an organizer can clean up a flood. Admin sign-ins are not
-  limited: `ADMIN_PASSWORD` must be a long random secret.
+  token-gated and not limited, so an organizer can clean up a flood. Admin
+  sign-ins are not limited: `ADMIN_PASSWORD` must be a long random secret.
 - Browser policies: an enforced Content Security Policy
   (`config/initializers/content_security_policy.rb`) and a `Permissions-Policy`
   header (`config/initializers/permissions_policy.rb`; Rails' DSL still sends
@@ -435,14 +441,27 @@ recovery files are documented in the [README](README.md). Adding or testing its
 code is separate from running an actual production import.
 `db:backup_production` uses the same guarded export path to create a timestamped
 archive under ignored `db/backups/` without changing either database. It checks
-the archive catalog and reads the complete archive, but only a disposable restore
-drill proves usability; require that drill before destructive use.
+the archive catalog and reads the complete archive, then encrypts it to
+`BACKUP_GPG_RECIPIENT` (checked with a test encryption to `/dev/null` before
+the server is contacted). Only `easy-rsvp-production-<timestamp>.pgdump.gpg` is kept; the
+plaintext lives in an owner-only `easy-rsvp-plaintext-*` directory removed in a
+block-form `Dir.mktmpdir`. `db:restore_production_backup` (`BACKUP=path`,
+default newest) decrypts one the same way and reuses the pull's guarded
+replace-and-rollback path. Only a disposable restore drill proves usability;
+require that drill before destructive use.
+These tasks use the newest installed PostgreSQL client tools (`PG_BIN`
+overrides), because `pg_restore` cannot read archives from a newer `pg_dump`.
+The production major-version upgrade is an owner-run procedure in
+[docs/POSTGRESQL_UPGRADE.md](docs/POSTGRESQL_UPGRADE.md); agents never run its
+Dokku commands.
 
 Production and staging database access has a stricter boundary. An agent may
 pull either database only by invoking a dedicated, repository-owned, guarded
 Rake task, and only when the user explicitly authorizes that specific pull.
 `db:pull_production` and `db:backup_production` are the only approved production
-database interfaces. A staging pull is prohibited unless an equivalent guarded
+database interfaces. `db:restore_production_backup` reads only local files but
+replaces `events_development` with production data, so it too needs the user's
+explicit authorization for each run. A staging pull is prohibited unless an equivalent guarded
 task exists in the repository. Never
 reproduce or bypass a pull task's internals: do not invoke `ssh`, `scp`, `pg_dump`,
 `psql`, Dokku commands, or a remote database connection directly, even for
@@ -468,8 +487,9 @@ Node 24 is selected by
 `.node-version` locally and `package.json` during buildpack deploys.
 
 Application log formatters and Honeybadger notice callbacks redact organizer URL
-segments and UUID-shaped credentials. Honeybadger session reporting and Insights
-are disabled. Dokku's `app.json` postdeploy task reports its injected `GIT_REV`
+segments and UUID-shaped credentials, including in breadcrumbs; `body` and `name`
+are filtered parameters. Scout trace URIs are redacted the same way and Scout's
+error service is off. Honeybadger session reporting and Insights are disabled. Dokku's `app.json` postdeploy task reports its injected `GIT_REV`
 and fails visibly on missing configuration or notification errors. See
 `docs/ORGANIZER_LOG_PRIVACY.md` for proxy rollout; application redaction alone
 does not establish production proxy/log-collector privacy.
