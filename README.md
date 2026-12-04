@@ -200,8 +200,8 @@ reading every description); stored files, resized copies included; Jev's status 
 scores and flags; spam created in the last 24 hours and 7 days; clients
 currently refused event creation; legacy description conflicts awaiting
 review; the deployed release, Ruby, Rails, and PostgreSQL versions with a
-warning below 18 or past end of life; the database size and largest tables;
-and a reminder that backups are made from your computer. Both admin pages show
+warning below 18 or past end of life; and the database size and largest
+tables. Both admin pages show
 a red alert when a nightly task's last run failed or was stopped, or when no
 run succeeded for 50 hours (for example, its cron entry was lost, or runs keep
 being killed mid-way). Honeybadger gets one notice per incident: from the

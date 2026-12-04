@@ -44,7 +44,7 @@ RSpec.describe 'Admin maintenance page', type: :request do
     expect(page_html.at_css('#nightly-task-images-purge').text.squish).to include('Last success: never', 'none recorded yet')
     expect(response.body).to include('Counted by each <code>images:purge</code> run; none has finished yet.')
     expect(page_html.css('.alert-danger')).to be_empty
-    expect(page_html.text.squish).to include('Release: unknown', "Rails #{Rails.version}", 'bin/rails db:backup_production')
+    expect(page_html.text.squish).to include('Release: unknown', "Rails #{Rails.version}")
   end
 
   it 'shows recent runs, what is still due, and activity, without event content' do
