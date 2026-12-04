@@ -1,6 +1,6 @@
 module Admin
-  class EventsController < ApplicationController
-    http_basic_authenticate_with name: ENV["ADMIN_USER"], password: ENV["ADMIN_PASSWORD"]
+  class EventsController < BaseController
+    before_action :load_admin_alerts, only: :index
 
     EVENTS_PER_PAGE = 1000
     RSVP_COUNT_SQL = <<~SQL.squish.freeze
@@ -62,7 +62,6 @@ module Admin
 
     def index
       AdminPreview.start(session)
-      @spam_review_status = SpamReviewStatus.current
       @event_stats = Admin::EventStats.new(Event.not_spam)
       # Same monthly chart and projection, over spam only (one grouped query).
       @spam_stats = Admin::EventStats.new(Event.spam)

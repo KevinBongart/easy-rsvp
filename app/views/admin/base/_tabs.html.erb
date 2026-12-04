@@ -1,0 +1,10 @@
+<nav aria-label="Admin pages">
+  <ul class="nav nav-tabs mb-3">
+    <% { "Events" => [ admin_events_path, "events" ], "Maintenance" => [ admin_maintenance_path, "maintenance" ] }.each do |label, (path, controller)| %>
+      <li class="nav-item">
+        <%= link_to label, path, class: [ "nav-link", { active: controller_name == controller } ],
+          aria: { current: ("page" if controller_name == controller) } %>
+      </li>
+    <% end %>
+  </ul>
+</nav>

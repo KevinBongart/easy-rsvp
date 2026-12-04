@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_25_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -93,6 +93,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_120000) do
     t.bigint "event_id", null: false
     t.datetime "event_updated_at", null: false
     t.index ["event_id"], name: "index_legacy_event_body_conflicts_on_event_id", unique: true
+  end
+
+  create_table "maintenance_runs", force: :cascade do |t|
+    t.string "task", null: false
+    t.boolean "dry_run", default: false, null: false
+    t.datetime "started_at", null: false
+    t.datetime "finished_at"
+    t.string "outcome"
+    t.jsonb "counts", default: {}, null: false
+    t.string "error"
+    t.datetime "overdue_notified_at"
+    t.index ["task", "started_at"], name: "index_maintenance_runs_on_task_and_started_at"
+    t.check_constraint "(outcome IS NULL) = (finished_at IS NULL)", name: "maintenance_runs_outcome_when_finished"
+    t.check_constraint "outcome::text = ANY (ARRAY['succeeded'::character varying, 'failed'::character varying, 'stopped'::character varying]::text[])", name: "maintenance_runs_known_outcome"
   end
 
   create_table "recent_event_creations", force: :cascade do |t|

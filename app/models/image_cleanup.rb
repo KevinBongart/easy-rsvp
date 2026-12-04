@@ -3,6 +3,9 @@
 # daily (`bin/rails images:purge`, see app.json) against production S3,
 # unattended and irreversibly, so a run deletes at most MAXIMUM_BLOBS_PER_RUN
 # images, logs every blob it deletes, and can be previewed with DRY_RUN=1.
+# The task records each run (MaintenanceRun) with what is still due, for the
+# admin Maintenance page, which also alerts when a run fails or stops
+# happening.
 #
 # Each image is deleted in one transaction: the caller's own rows (its
 # attachment or ImageUpload), then, if nothing else uses the blob, the blob
@@ -10,8 +13,8 @@
 # interrupted before it leaves everything for the next run. A file whose
 # delete fails (after the SDK's own retries), or a process killed right after
 # the commit, leaves a stored file with no row, which no later run can find:
-# the "could not delete stored file ... key=" log line is then the only record
-# for removing it by hand.
+# the "could not delete stored file ... key=" log line in Dokku's cron output
+# is then the only record for removing it by hand; the run is marked failed.
 #
 # A dry run takes exactly the same steps, rolls each transaction back, and
 # deletes no files; it cannot see blobs that its spam step would have detached.
@@ -20,11 +23,14 @@ class ImageCleanup
   # fewer than 150 images that events still use; spam and abandoned uploads
   # add a few a day, up to 20 in a spam wave. 50 a day keeps up and clears the
   # backlog in about three weeks, while a wrong query could delete at most 50
-  # images before someone reads the logs.
+  # images a night: a failed run alerts the same night (MaintenanceRun), but a
+  # wrong selection only shows as unexpected counts on the Maintenance page.
   MAXIMUM_BLOBS_PER_RUN = 50
   REASONS = %w[operator_spam automatic_spam unattached_upload unreferenced_legacy_upload].freeze
 
-  Result = Data.define(:dry_run, :deleted_blobs, :deleted_bytes, :kept_shared_blobs, :failed_deletes, :limit_reached) do
+  # due_blobs and due_bytes, by reason: what is left after the run (see #due).
+  Result = Data.define(:dry_run, :deleted_blobs, :deleted_bytes, :kept_shared_blobs, :failed_deletes, :limit_reached,
+    :due_blobs, :due_bytes) do
     def to_s
       counts = REASONS.map { |reason| "#{reason}=#{deleted_blobs.fetch(reason, 0)}" }
       [ "images:purge", ("dry_run" if dry_run), *counts, "deleted_bytes=#{deleted_bytes}",
@@ -47,12 +53,21 @@ class ImageCleanup
   def run
     Event::SpamImages.new(self).purge_expired
     OrphanedImages.new(self).purge
-    result
+    result(due)
   end
 
-  def result
+  def result(due = {})
     Result.new(dry_run: dry_run?, deleted_blobs: @deleted_blobs.dup, deleted_bytes: @deleted_bytes,
-      kept_shared_blobs: @kept_shared_blobs, failed_deletes: @failed_deletes, limit_reached: limit_reached?)
+      kept_shared_blobs: @kept_shared_blobs, failed_deletes: @failed_deletes, limit_reached: limit_reached?,
+      due_blobs: due.transform_values(&:size), due_bytes: due.transform_values { |blobs| blobs.sum(&:byte_size) })
+  end
+
+  # The blobs, by reason, that runs without a limit would delete now, chosen
+  # by the same queries and description references as the purge (resized
+  # copies, which go with their original, are not counted). After a dry run,
+  # that is everything that was due.
+  def due
+    Event::SpamImages.new(self).due.merge(OrphanedImages.new(self).due)
   end
 
   def dry_run? = @dry_run

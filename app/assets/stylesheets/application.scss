@@ -23,6 +23,12 @@
   max-width: 960px;
 }
 
+// Screen-reader-only text is absolutely positioned; without a positioned
+// scroll container it escapes it and widens the whole page on phones.
+.table-responsive {
+  position: relative;
+}
+
 .brand-accent {
   // Large heading text meets AA at the original, brighter brand green.
   color: #28a745;

@@ -54,9 +54,9 @@ model when applying the playbook's authentication and ownership guidance.
   guests unable to delete RSVPs recorded since; organizers can still remove them.
   Organizer RSVP mutations find the response through the token-authorized
   event's association.
-- The cross-event `/admin/events` dashboard uses HTTP Basic authentication from
-  `ADMIN_USER` and `ADMIN_PASSWORD`, applied directly by
-  `Admin::EventsController`. The separately named `Organizer*Controller` classes
+- The cross-event `/admin/events` dashboard and the `/admin/maintenance` page
+  use HTTP Basic authentication from `ADMIN_USER` and `ADMIN_PASSWORD`,
+  applied by `Admin::BaseController`, which both admin controllers inherit. The separately named `Organizer*Controller` classes
   authorize event-scoped creator actions with `Event#admin_token`. An organizer
   token never grants access to the site-wide `Admin` namespace.
 - Owner-approved policy: unpublished events block guest RSVP additions and
@@ -234,6 +234,11 @@ asset-compilation, and RSpec checks.
     counts towards the limit, and makes the task exit non-zero. Its row is
     already gone, so no later run finds the file; the log line is the only
     record for removing it by hand.
+  - Each run is recorded (`MaintenanceRun`) with what is still due
+    (`due_blobs`, `due_bytes` by reason: `ImageCleanup#due`, from
+    `Event::SpamImages#due` and `OrphanedImages#due`, which reuse the purge's
+    queries and references; about 3.5 s on the 2026-11 copy, which had
+    1,068 due). A failed storage delete marks the run failed.
   - Blast radius: at most `MAXIMUM_BLOBS_PER_RUN` (50) blobs per run, shared
     by both steps; one log line per deleted blob (id, key, byte size, reason:
     `operator_spam`, `automatic_spam`, `unattached_upload`,
@@ -243,6 +248,45 @@ asset-compilation, and RSpec checks.
     (228 MB: 182 unattached uploads, 880 duplicate or abandoned legacy
     uploads) and no spam images yet; an independent cross-check found none of
     them attached to or linked from a legitimate event.
+- Nightly task log (`MaintenanceRun`, `NightlyTask`): the owner reads
+  Honeybadger and the admin pages, never Dokku's cron output, so every
+  nightly rake task wraps its work in `MaintenanceRun.record(task, dry_run:)`.
+  It stores the started/finished times, `dry_run`, the outcome (`succeeded`,
+  `failed` for a result whose `success?` is false or any exception, `stopped`
+  for `MaintenanceRun::SafetyStop`, nil for a run killed mid-way), the
+  result's `to_h` as `counts` (never event content), and an error summary
+  (exception class; the message only for `SafetyStop`, which the task
+  writes). Exceptions are raised again. Rows are kept a year. Honeybadger
+  hears once per incident: from the first real run that fails or stops after
+  one that did not, and from `NightlyTask#notify_if_overdue` (no success for
+  50 hours, deduplicated by `overdue_notified_at` on the last success, or on
+  the last run when none succeeded; not for a task already failing), which
+  runs after every recorded run and on every admin page load. A run killed
+  mid-way is not a failure; repeated kills make the task overdue, and the
+  alert then says the last run never finished. A recorded run only notices
+  another task overdue, so while `images:purge` is the only task, a dropped
+  cron entry is noticed on an admin page load or by its Honeybadger check-in.
+  A task with no runs is never overdue. A successful real
+  run calls `Honeybadger.check_in` when `HONEYBADGER_CHECKIN_<TASK>` is set
+  (`images:purge` → `HONEYBADGER_CHECKIN_IMAGES_PURGE`). A new task adds its
+  name and description to `NightlyTask::DESCRIPTIONS` and, for readable
+  counts, a branch in `Admin::MaintenanceHelper#maintenance_run_summary`.
+  Both admin pages render `admin/base/_nightly_task_alert` and the Jev alert.
+- Maintenance page (`Admin::MaintenanceController`, `Admin::MaintenanceReport`):
+  recent runs (30 days, dry runs badged), images still due by reason as
+  counted by the newest `images:purge` run with counts, dry runs included (a
+  dry run deletes nothing, so it counts everything due; `ImageCleanup#due`, the same
+  queries and description references as the purge; computing it live means
+  reading every description), stored files (resized copies included, unlike
+  the due counts), Jev status and 7-day activity,
+  spam by source over 24 hours and 7 days, clients `RecentEventCreation`
+  refuses now, `legacy_event_body_conflicts` awaiting review, release
+  (`GIT_REV`), Ruby/Rails/PostgreSQL versions (warning below 18 or past end of
+  life), and database size and largest tables (row estimates from
+  `pg_class.reltuples`, "–" before the first analyze). Aggregates
+  only; about 15 queries, constant in data size (budgeted in
+  `spec/requests/admin/maintenance_spec.rb`); 12 aggregate queries took 32 ms
+  on the 2026-11 development copy.
 - `Event::SpamReview` / `EventSpamReviewJob`: a second opinion from TypeSafe's
   Jev model (`TYPESAFE_API_KEY`; off when unset) for events the Ruby rules pass
   and no admin has decided on. The job is queued after commit on the in-process
