@@ -2,9 +2,10 @@
 # creating an event never waits on TypeSafe, and fails open: any API error
 # leaves the event up. Each TypeSafe call costs credits, and every text edit
 # queues a job, so a job finding the event already scored for its current text
-# (spam_review_needed?) skips it: a backlog of queued reviews collapses to one
-# call. Each text version that gets reviewed still costs a call; the organizer
-# rate limit is what bounds the total.
+# (spam_review_needed?) skips it: a backlog of queued reviews collapses to
+# about one call per worker thread (two jobs that start before either scores
+# both call). Each text version that gets reviewed still costs a call; the
+# organizer rate limit is what bounds the total.
 class EventSpamReviewJob < ApplicationJob
   def perform(event_id)
     event = Event.find_by(id: event_id)
@@ -23,8 +24,8 @@ class EventSpamReviewJob < ApplicationJob
     changes = { spam_score: score }
     changes.merge!(spam_at: Time.current, spam_source: "automatic") if score >= Event::SpamReview::THRESHOLD
     # Write only if Jev judged the text the event still has, and neither an
-    # admin nor another job has decided meanwhile. A text edit queued its own review; other edits (date,
-    # publication) do not change the answer.
+    # admin nor another job has decided meanwhile. A text edit queued its own
+    # review; other edits (date, publication) do not change the answer.
     event.with_lock do
       next unless event.spam_review_needed? && review.page == page
 

@@ -230,8 +230,9 @@ asset-compilation, and RSpec checks.
   open for every event. So a text edit always resets `spam_score` (written
   even when the loaded copy already reads nil, since a review may have landed
   meanwhile), and a job skips an event that already has a score
-  (`spam_review_needed?`), so a backlog of queued reviews collapses to one
-  call. Each text version that gets reviewed still costs a call (jobs usually
+  (`spam_review_needed?`), so a backlog of queued reviews collapses to about
+  one call per worker thread (jobs that start before any has scored all call).
+  Each text version that gets reviewed still costs a call (jobs usually
   start right after their save commits), so what bounds spending is the
   organizer rate limit (below).
   Errors fail open, so `SpamReviewStatus` (one row, `id = 1`) records Jev's
@@ -320,8 +321,8 @@ asset-compilation, and RSpec checks.
   `LIMITED_MESSAGE`) for RSVPs and organizer saves, JSON `{ error: }`
   for uploads, which `rich_text_controller.js` recognizes by status and
   explains under the editor. Organizer RSVP edits, viewing, and deletion are
-  token-gated and not limited, so an organizer can clean up a flood. Admin sign-ins are not
-  limited: `ADMIN_PASSWORD` must be a long random secret.
+  token-gated and not limited, so an organizer can clean up a flood. Admin
+  sign-ins are not limited: `ADMIN_PASSWORD` must be a long random secret.
 - Browser policies: an enforced Content Security Policy
   (`config/initializers/content_security_policy.rb`) and a `Permissions-Policy`
   header (`config/initializers/permissions_policy.rb`; Rails' DSL still sends
