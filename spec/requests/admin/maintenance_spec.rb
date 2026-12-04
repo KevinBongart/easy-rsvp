@@ -47,13 +47,46 @@ RSpec.describe 'Admin maintenance page', type: :request do
     expect(page_html.text.squish).to include('Release: unknown', "Rails #{Rails.version}")
   end
 
+  it 'counts a dry run until the first real run, and says the last run was only a dry run' do
+    freeze_time
+    run(:succeeded, at: 2.hours.ago, dry_run: true, counts: purge_counts(due: { 'unattached_upload' => [ 120, 5_000_000 ] }))
+
+    get admin_maintenance_path, headers: dashboard_headers
+
+    task = page_html.at_css('#nightly-task-images-purge').text.squish
+    expect(task).to include('Last success: never', "Last run: no real run yet, only a dry run #{admin_time(2.hours.ago)}")
+    pending = page_html.at_css('section[aria-labelledby="pending-work-heading"]').text.squish
+    expect(pending).to include('Counted by the dry run of', '120 images (4.77 MB) still due, about 3 nights at 50 a night.')
+    expect(page_html.css('.alert-danger')).to be_empty
+  end
+
+  it 'prefers a newer dry run count over an older real run count' do
+    freeze_time
+    run(:succeeded, at: 2.days.ago, counts: purge_counts(due: { 'unattached_upload' => [ 300, 1_000 ] }))
+    run(:succeeded, at: 1.hour.ago, dry_run: true, counts: purge_counts(due: { 'unattached_upload' => [ 250, 1_000 ] }))
+
+    get admin_maintenance_path, headers: dashboard_headers
+
+    pending = page_html.at_css('section[aria-labelledby="pending-work-heading"]').text.squish
+    expect(pending).to include('Counted by the dry run of', '250 images')
+  end
+
+  it 'shows a dash for tables PostgreSQL has not estimated yet' do
+    allow_any_instance_of(Admin::MaintenanceReport).to receive(:largest_tables).and_return([ [ 'events', 8_192, nil ] ])
+
+    get admin_maintenance_path, headers: dashboard_headers
+
+    row = page_html.at_css('section[aria-labelledby="platform-heading"] tbody tr')
+    expect(row.css('td').map { it.text.squish }).to eq([ '8 KB', '–' ])
+  end
+
   it 'shows recent runs, what is still due, and activity, without event content' do
     freeze_time
     spam = create(:event, :spam, title: 'Peptides coupon code')
     create(:event, title: 'Neighborhood potluck', created_at: 2.days.ago).tap { it.update_columns(spam_score: 0.12) }
     create(:rsvp, name: 'Jane Doe', event: spam)
     run(:succeeded, at: 2.days.ago, counts: purge_counts(deleted: { 'unattached_upload' => 41, 'unreferenced_legacy_upload' => 9 }))
-    run(:succeeded, at: 3.hours.ago, dry_run: true, counts: purge_counts)
+    run(:succeeded, at: 30.hours.ago, dry_run: true, counts: purge_counts)
     run(:succeeded, at: 1.day.ago, counts: purge_counts(
       deleted: { 'operator_spam' => 1 },
       due: { 'operator_spam' => [ 0, 0 ], 'automatic_spam' => [ 2, 2_000 ], 'unattached_upload' => [ 140, 30_000_000 ],
@@ -63,10 +96,12 @@ RSpec.describe 'Admin maintenance page', type: :request do
 
     get admin_maintenance_path, headers: dashboard_headers
 
-    rows = page_html.css('#nightly-task-images-purge tbody tr').map { it.css('td').map { |cell| cell.text.squish } }
+    rows = page_html.css('#nightly-task-images-purge .maintenance-run').map do |item|
+      %w[started outcome duration summary].map { item.at_css(".run-#{it}").text.squish }
+    end
     expect(rows).to eq([
-      [ admin_time(3.hours.ago), 'Succeeded dry run', '14 s', 'Nothing to delete. Kept 2 still used elsewhere. Reached the 50-image cap.' ],
       [ admin_time(1.day.ago), 'Succeeded', '14 s', 'Deleted 1 image (11.7 MB): 1 spam you marked. Kept 2 still used elsewhere. Reached the 50-image cap.' ],
+      [ admin_time(30.hours.ago), 'Succeeded dry run', '14 s', 'Nothing to delete. Kept 2 still used elsewhere. Reached the 50-image cap.' ],
       [ admin_time(2.days.ago), 'Succeeded', '14 s',
         'Deleted 50 images (11.7 MB): 41 unattached uploads, 9 unreferenced legacy uploads. Kept 2 still used elsewhere. Reached the 50-image cap.' ]
     ])

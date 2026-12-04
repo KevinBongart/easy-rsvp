@@ -20,6 +20,8 @@
           Last run:
           <% if task.last_run %>
             <%= maintenance_run_outcome(task.last_run) %> <%= admin_time_with_age(task.last_run.started_at) %>
+          <% elsif (dry_run = @report.latest_dry_run(task.name)) %>
+            no real run yet, only a dry run <%= admin_time_with_age(dry_run.started_at) %>; the first real run comes with the next nightly cron
           <% else %>
             none recorded yet; the first run comes with the next nightly cron
           <% end %>
@@ -27,30 +29,23 @@
         <li>Honeybadger check-in: <%= task.check_in_configured? ? "on" : "off" %> (<code><%= MaintenanceRun.check_in_variable(task.name) %></code>)</li>
       </ul>
       <% if runs.any? %>
-        <table class="table table-sm table-striped">
-          <caption class="visually-hidden">Runs of <%= task.name %> in the last <%= Admin::MaintenanceReport::RECENT_RUNS.inspect %>, newest first</caption>
-          <thead>
-            <tr>
-              <th scope="col">Started</th>
-              <th scope="col">Outcome</th>
-              <th scope="col" class="text-end">Duration</th>
-              <th scope="col">What it did</th>
-            </tr>
-          </thead>
-          <tbody>
-            <% runs.each do |run| %>
-              <tr>
-                <td class="text-nowrap small"><%= admin_time(run.started_at) %></td>
-                <td class="text-nowrap">
+        <%# A list rather than a table: the summaries are sentences, which a
+            table column squeezes to a few words a line on a phone. %>
+        <ol class="list-unstyled border-top" aria-label="Runs of <%= task.name %> in the last <%= Admin::MaintenanceReport::RECENT_RUNS.inspect %>, newest first">
+          <% runs.each do |run| %>
+            <li class="maintenance-run border-bottom py-2">
+              <div class="d-flex flex-wrap align-items-center column-gap-2 small">
+                <span class="run-started text-nowrap"><%= admin_time(run.started_at) %></span>
+                <span class="run-outcome text-nowrap">
                   <%= maintenance_run_outcome(run) %>
                   <% if run.dry_run? %><span class="badge text-bg-secondary">dry run</span><% end %>
-                </td>
-                <td class="text-nowrap text-end small"><%= maintenance_duration(run) %></td>
-                <td class="small"><%= maintenance_run_summary(run) %></td>
-              </tr>
-            <% end %>
-          </tbody>
-        </table>
+                </span>
+                <span class="run-duration text-nowrap text-muted"><%= maintenance_duration(run) %></span>
+              </div>
+              <div class="run-summary small"><%= maintenance_run_summary(run) %></div>
+            </li>
+          <% end %>
+        </ol>
       <% else %>
         <p class="small text-muted">No runs in the last <%= Admin::MaintenanceReport::RECENT_RUNS.inspect %>.</p>
       <% end %>
@@ -65,24 +60,26 @@
     <% due_blobs, due_bytes = run.counts.values_at("due_blobs", "due_bytes") %>
     <% total = due_blobs.values.sum %>
     <p>
-      After the run of <%= admin_time_with_age(run.finished_at) %>:
+      <%= run.dry_run? ? "Counted by the dry run of" : "After the run of" %> <%= admin_time_with_age(run.finished_at) %>:
       <strong><%= pluralize(number_with_delimiter(total), "image") %></strong> (<%= number_to_human_size(due_bytes.values.sum) %>) still due<% if total.positive? %>,
       about <%= pluralize((total / ImageCleanup::MAXIMUM_BLOBS_PER_RUN.to_f).ceil, "night") %> at <%= ImageCleanup::MAXIMUM_BLOBS_PER_RUN %> a night<% end %>.
     </p>
-    <table class="table table-sm w-auto">
-      <thead>
-        <tr><th scope="col">Reason</th><th scope="col" class="text-end">Images</th><th scope="col" class="text-end">Size</th></tr>
-      </thead>
-      <tbody>
-        <% due_blobs.each do |reason, count| %>
-          <tr>
-            <th scope="row" class="fw-normal"><%= image_reason(reason).upcase_first %></th>
-            <td class="text-end"><%= number_with_delimiter(count) %></td>
-            <td class="text-end"><%= number_to_human_size(due_bytes[reason]) %></td>
-          </tr>
-        <% end %>
-      </tbody>
-    </table>
+    <div class="table-responsive">
+      <table class="table table-sm w-auto">
+        <thead>
+          <tr><th scope="col">Reason</th><th scope="col" class="text-end">Images</th><th scope="col" class="text-end">Size</th></tr>
+        </thead>
+        <tbody>
+          <% due_blobs.each do |reason, count| %>
+            <tr>
+              <th scope="row" class="fw-normal"><%= image_reason(reason).upcase_first %></th>
+              <td class="text-end"><%= number_with_delimiter(count) %></td>
+              <td class="text-end text-nowrap"><%= number_to_human_size(due_bytes[reason]) %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
   <% else %>
     <p>Counted by each <code>images:purge</code> run; none has finished yet.</p>
   <% end %>
@@ -107,17 +104,19 @@
     <li>Last failure: <% if status.last_failed_at %><%= admin_time_with_age(status.last_failed_at) %>, <code><%= status.last_error %></code><% else %>never<% end %></li>
   </ul>
   <% last_day, last_week = @report.events_created_by_spam_source(1.day), @report.events_created_by_spam_source(7.days) %>
-  <table class="table table-sm w-auto">
-    <thead>
-      <tr><th scope="col">Events created</th><th scope="col" class="text-end">Last 24 hours</th><th scope="col" class="text-end">Last 7 days</th></tr>
-    </thead>
-    <tbody>
-      <tr><th scope="row" class="fw-normal">All</th><td class="text-end"><%= last_day.values.sum %></td><td class="text-end"><%= last_week.values.sum %></td></tr>
-      <tr><th scope="row" class="fw-normal">Flagged as spam automatically (rules or Jev)</th><td class="text-end"><%= last_day.fetch("automatic", 0) %></td><td class="text-end"><%= last_week.fetch("automatic", 0) %></td></tr>
-      <tr><th scope="row" class="fw-normal">Marked as spam by you</th><td class="text-end"><%= last_day.fetch("operator", 0) %></td><td class="text-end"><%= last_week.fetch("operator", 0) %></td></tr>
-      <tr><th scope="row" class="fw-normal">Marked as not spam by you</th><td class="text-end"><%= last_day.fetch("cleared", 0) %></td><td class="text-end"><%= last_week.fetch("cleared", 0) %></td></tr>
-    </tbody>
-  </table>
+  <div class="table-responsive">
+    <table class="table table-sm w-auto">
+      <thead>
+        <tr><th scope="col">Events created</th><th scope="col" class="text-end">Last 24 hours</th><th scope="col" class="text-end">Last 7 days</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row" class="fw-normal">All</th><td class="text-end"><%= last_day.values.sum %></td><td class="text-end"><%= last_week.values.sum %></td></tr>
+        <tr><th scope="row" class="fw-normal">Flagged as spam automatically (rules or Jev)</th><td class="text-end"><%= last_day.fetch("automatic", 0) %></td><td class="text-end"><%= last_week.fetch("automatic", 0) %></td></tr>
+        <tr><th scope="row" class="fw-normal">Marked as spam by you</th><td class="text-end"><%= last_day.fetch("operator", 0) %></td><td class="text-end"><%= last_week.fetch("operator", 0) %></td></tr>
+        <tr><th scope="row" class="fw-normal">Marked as not spam by you</th><td class="text-end"><%= last_day.fetch("cleared", 0) %></td><td class="text-end"><%= last_week.fetch("cleared", 0) %></td></tr>
+      </tbody>
+    </table>
+  </div>
   <p>
     Jev over the last 7 days: scored <%= pluralize(@report.jev_scored_count(7.days), "event") %>,
     of which <%= @report.jev_flagged_count(7.days) %> still flagged (score of at least <%= Event::SpamReview::THRESHOLD %>);
@@ -152,19 +151,22 @@
     <li>Ruby <%= RUBY_VERSION %>, Rails <%= Rails.version %>, PostgreSQL <%= @report.postgresql_version %><% if (end_of_life = @report.postgresql_end_of_life) && !end_of_life.past? %> (supported until <%= end_of_life.to_fs(:long) %>)<% end %></li>
     <li>Database size: <%= number_to_human_size(@report.database_bytes) %></li>
   </ul>
-  <table class="table table-sm w-auto">
-    <caption class="visually-hidden">Largest tables</caption>
-    <thead>
-      <tr><th scope="col">Largest tables</th><th scope="col" class="text-end">Size</th><th scope="col" class="text-end">Rows (estimate)</th></tr>
-    </thead>
-    <tbody>
-      <% @report.largest_tables.each do |name, bytes, rows| %>
-        <tr>
-          <th scope="row" class="fw-normal"><code><%= name %></code></th>
-          <td class="text-end"><%= number_to_human_size(bytes) %></td>
-          <td class="text-end"><%= number_with_delimiter(rows) %></td>
-        </tr>
-      <% end %>
-    </tbody>
-  </table>
+  <div class="table-responsive">
+    <table class="table table-sm w-auto">
+      <caption class="visually-hidden">Largest tables</caption>
+      <thead>
+        <tr><th scope="col">Largest tables</th><th scope="col" class="text-end">Size</th><th scope="col" class="text-end">Rows</th></tr>
+      </thead>
+      <tbody>
+        <% @report.largest_tables.each do |name, bytes, rows| %>
+          <tr>
+            <th scope="row" class="fw-normal text-break"><code><%= name %></code></th>
+            <td class="text-end text-nowrap"><%= number_to_human_size(bytes) %></td>
+            <td class="text-end"><%= rows ? number_with_delimiter(rows) : "–" %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+  <p class="small text-muted mb-0">Row counts are PostgreSQL’s estimates; “–” until it first analyzes the table.</p>
 </section>

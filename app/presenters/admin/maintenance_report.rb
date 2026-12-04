@@ -30,11 +30,17 @@ module Admin
       @recent_runs ||= MaintenanceRun.where(started_at: (@now - RECENT_RUNS)..).order(started_at: :desc).group_by(&:task)
     end
 
-    # The real images:purge run whose counts say what was still due when it
-    # finished.
+    # The newest images:purge run whose counts say what is due: a real run
+    # counts what it left, a dry run everything due, since it deletes nothing.
     def counted_image_purge
-      nightly_tasks.find { it.name == "images:purge" }&.last_counted_run
+      real = nightly_tasks.find { it.name == "images:purge" }&.last_counted_run
+      dry = latest_dry_run("images:purge")
+      [ real, dry&.counts.present? ? dry : nil ].compact.max_by(&:started_at)
     end
+
+    # Shown while a task has no real run yet, so a dry run run by hand is not
+    # mistaken for nothing having happened.
+    def latest_dry_run(task) = recent_runs.fetch(task, []).find(&:dry_run?)
 
     # Every stored file, resized copies included, unlike the counts of images
     # due (ImageCleanup#due).
@@ -79,11 +85,13 @@ module Admin
     def database_bytes = connection.select_value("SELECT pg_database_size(current_database())")
 
     # [name, bytes including indexes and TOAST, estimated rows], largest first.
+    # The estimate is nil until PostgreSQL first analyzes the table (reltuples
+    # is -1), rather than a misleading 0.
     def largest_tables
       connection.select_rows(<<~SQL.squish)
-        SELECT relname, pg_total_relation_size(relid), n_live_tup
-        FROM pg_stat_user_tables
-        ORDER BY pg_total_relation_size(relid) DESC
+        SELECT tables.relname, pg_total_relation_size(tables.relid), NULLIF(classes.reltuples, -1)::bigint
+        FROM pg_stat_user_tables tables JOIN pg_class classes ON classes.oid = tables.relid
+        ORDER BY pg_total_relation_size(tables.relid) DESC
         LIMIT #{LARGEST_TABLES}
       SQL
     end
