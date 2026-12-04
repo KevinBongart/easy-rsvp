@@ -222,8 +222,9 @@ recipient, deletes the plaintext directory (also on failure or Ctrl-C), and
 publishes `db/backups/easy-rsvp-production-<timestamp>.pgdump.gpg` with mode
 `0600` through a reserved partial file. Remote cleanup failure makes the task
 fail and reports the exact remote path. Only a hard kill (`kill -9`, power loss)
-can leave a plaintext directory behind; delete any you find. The task does not
-change either the production or development database.
+can leave a plaintext directory behind; the next backup or restore warns about
+it, and you should delete it. The task does not change either the production or
+development database.
 
 The laptop copy is not a backup on its own: copy the `.pgdump.gpg` files
 somewhere else too (an external drive or cloud storage). They are useless
@@ -237,6 +238,10 @@ below:
 bin/rails db:restore_production_backup
 bin/rails db:restore_production_backup BACKUP=db/backups/easy-rsvp-production-20261125T120000Z.pgdump.gpg
 ```
+
+The decrypted copy is deleted, but the previous development data stays
+unencrypted in `tmp/database_backups/easy-rsvp-development-before-*.pgdump`;
+delete it once the restore is verified.
 
 To inspect or restore an archive by hand, decrypt it on the fly:
 

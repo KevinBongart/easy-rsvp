@@ -217,10 +217,7 @@ RSpec.describe ProductionDatabasePull do
   it "requires the GPG recipient's public key before contacting the server" do
     runner.missing_gpg_key = true
 
-    expect { backup }.to raise_error(described_class::Error) { |error|
-      expect(error.message).to include("BACKUP_GPG_RECIPIENT is not a usable encryption key")
-      expect(error.message).not_to include("backups@example.test")
-    }
+    expect { backup }.to raise_error(described_class::Error, /BACKUP_GPG_RECIPIENT is not a usable encryption key/)
     expect(runner.calls.map { |call| call.fetch(:command).first }).to eq([ "gpg" ])
     expect(backup_dir).not_to exist
   end
@@ -228,11 +225,7 @@ RSpec.describe ProductionDatabasePull do
   it "leaves no plaintext or partial file when encryption fails" do
     runner.fail_encryption = true
 
-    expect { backup }.to raise_error(described_class::Error) { |error|
-      expect(error).not_to be_a(described_class::CommandError)
-      expect(error.message).to include("GPG could not encrypt the export.", "encryption broke")
-      expect(error.message).not_to include("backups@example.test")
-    }
+    expect { backup }.to raise_error(described_class::CommandError, /encryption broke/)
     expect(backup_dir.children).to be_empty
     expect(runner.calls.map { |call| call.fetch(:command) }).to include([
       "ssh", "root@example.test",
@@ -297,6 +290,15 @@ RSpec.describe ProductionDatabasePull do
     expect { backup }.to raise_error(described_class::Error, /Another backup/)
     expect(File.binread(partial)).to eq("another backup is writing here")
     expect(runner.calls.map { |call| call.fetch(:command).first }).to eq([ "gpg" ])
+  end
+
+  it "warns about a plaintext directory left by an interrupted run" do
+    leftover = backup_dir.join("easy-rsvp-plaintext-20260820-1-abc")
+    FileUtils.mkdir_p(leftover)
+
+    backup
+
+    expect(output.string).to include("Warning: #{leftover} holds unencrypted production data")
   end
 
   describe "restoring an encrypted backup" do

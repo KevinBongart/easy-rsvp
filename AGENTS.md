@@ -425,7 +425,9 @@ Production and staging database access has a stricter boundary. An agent may
 pull either database only by invoking a dedicated, repository-owned, guarded
 Rake task, and only when the user explicitly authorizes that specific pull.
 `db:pull_production` and `db:backup_production` are the only approved production
-database interfaces; `db:restore_production_backup` reads only local files. A staging pull is prohibited unless an equivalent guarded
+database interfaces. `db:restore_production_backup` reads only local files but
+replaces `events_development` with production data, so it too needs the user's
+explicit authorization for each run. A staging pull is prohibited unless an equivalent guarded
 task exists in the repository. Never
 reproduce or bypass a pull task's internals: do not invoke `ssh`, `scp`, `pg_dump`,
 `psql`, Dokku commands, or a remote database connection directly, even for

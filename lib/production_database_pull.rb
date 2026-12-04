@@ -24,10 +24,8 @@ class ProductionDatabasePull
   class Error < StandardError; end
 
   class CommandError < Error
-    attr_reader :detail
-
     def initialize(command, stderr)
-      @detail = stderr.to_s.strip
+      detail = stderr.to_s.strip
       message = "Command failed: #{Shellwords.join(command)}"
       message = "#{message}\n#{detail}" unless detail.empty?
       super(message)
@@ -40,6 +38,8 @@ class ProductionDatabasePull
       raise CommandError.new(command.map(&:to_s), stderr) unless status.success?
 
       true
+    rescue Errno::ENOENT
+      raise Error, "Could not find #{command.first}; install it or add it to PATH."
     end
 
     def run(*command, env: {})
@@ -228,6 +228,14 @@ class ProductionDatabasePull
   def prepare_backup_directory
     FileUtils.mkdir_p(backup_dir, mode: 0o700)
     FileUtils.chmod(0o700, backup_dir)
+    warn_about_leftover_plaintext
+  end
+
+  # Only a hard kill can skip the block-form Dir.mktmpdir cleanup.
+  def warn_about_leftover_plaintext
+    backup_dir.glob("#{PLAINTEXT_DIRECTORY_PREFIX}*").each do |directory|
+      output.puts "Warning: #{directory} holds unencrypted production data left by an interrupted run; delete it."
+    end
   end
 
   def copy_production_dump(host:, service:, remote_dump:, production_dump:)
@@ -276,9 +284,6 @@ class ProductionDatabasePull
       "--output", encrypted_backup, "--", production_dump
     )
     FileUtils.chmod(0o600, encrypted_backup)
-  rescue CommandError => error
-    # Re-raised without the command line, which names the recipient.
-    raise Error, "GPG could not encrypt the export.\n#{error.detail}".strip
   end
 
   def replace_development_database(production_dump, development_backup, postgres_bin:)
