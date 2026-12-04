@@ -120,6 +120,48 @@ asset-compilation, and RSpec checks.
   exists, so the 10 MB total is also checked in the editor
   (`rich_text_controller.js`) before an upload starts; the server validation is
   authoritative.
+- Event archiving (`Event#archive!`, `EventArchival`, `bin/rails events:archive`,
+  nightly Dokku cron at 03:47 UTC in `app.json`, before `images:purge`, with
+  `concurrency_policy: forbid`): events are kept with their statistics but lose
+  their personal content a year after they took place.
+  - Due (`Event.due_for_archiving`): `date` and `created_at` both more than
+    `ARCHIVE_AFTER` (1 year) ago, not yet archived. `date` is never null; the
+    creation time also counts because organizers mistype years (events dated
+    year 1 or 2023 years before their creation exist). Spam is archived too.
+  - `archive!` sets `archived_at` and replaces the title with
+    `Event::ARCHIVED_TITLE` ("Archived event", so the URL slug is
+    `archived-event`), the description with `ARCHIVED_DESCRIPTION` (created
+    when the event had none), and every RSVP name with `Rsvp::ARCHIVED_NAME`
+    ("Archived RSVP"), never blank. Responses, dates, schedule, publication,
+    `show_rsvp_names`, spam columns, `admin_token`, and `updated_at` stay, so
+    the dashboard statistics, RSVP counts, and spam statistics do not change.
+    It deletes the event's `legacy_event_body_conflicts` row.
+  - The writes skip callbacks on purpose (`update_columns`, `upsert`,
+    `update_all`): no spam check, no Jev review, no `RecentEventCreation`
+    record, and `updated_at` keeps its "last organizer edit" meaning for
+    `automatic_spam_unedited_since`. Archived events are never Jev examples.
+  - Images: embeds are detached (attachment rows deleted) and legacy upload
+    links disappear with the description; the next `images:purge` deletes the
+    now-unused blobs through `OrphanedImages` (logged as `unattached_upload`
+    or `unreferenced_legacy_upload`), keeping any blob another description or
+    record still uses. There is no placeholder image.
+  - Pages: public page, calendar, and public RSVP routes answer
+    `410 Gone` with `events/archived` (noindex), for guests and admin
+    previews alike. The organizer page (token still required) shows a
+    read-only summary: the date and yes/maybe/no counts, no names, no forms;
+    every organizer change answers the same `410`. Operator-marked spam keeps
+    its removed page for the organizer.
+  - Runs: one transaction per event, at most `MAXIMUM_EVENTS_PER_RUN` (500)
+    per run, one summary line of counts (`due_events`, `archived_events`,
+    `archived_rsvps`, `failed_events`), never content. `DRY_RUN=1` runs the
+    same transactions and rolls each back. A failing event is reported with
+    `Rails.error.report` (event id only), skipped, and makes the task exit
+    non-zero. On the 2026-11-24 production copy, 4,813 events (42,953 RSVPs)
+    were due at a 2026-12-04 cutover, and about 280 a month become due after.
+  - Outside the database: S3 objects go with `images:purge`; Honeybadger,
+    Scout, and server logs keep whatever they captured for their own retention
+    periods; local `db/backups/` and `db:pull_production` copies keep the
+    original content until deleted.
 - `EventsController`: event creation and public display.
 - Spam and search indexing: event pages (public, calendar, organizer) send
   `X-Robots-Tag: noindex, nofollow` and a matching robots meta tag; the home page

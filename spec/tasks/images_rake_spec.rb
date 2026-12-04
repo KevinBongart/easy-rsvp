@@ -59,6 +59,6 @@ RSpec.describe 'images:purge' do
   it 'is scheduled daily by Dokku, one run at a time' do
     cron = JSON.parse(Rails.root.join('app.json').read).fetch('cron')
 
-    expect(cron).to eq([ { 'command' => 'bin/rails images:purge', 'schedule' => '17 4 * * *', 'concurrency_policy' => 'forbid' } ])
+    expect(cron).to include({ 'command' => 'bin/rails images:purge', 'schedule' => '17 4 * * *', 'concurrency_policy' => 'forbid' })
   end
 end

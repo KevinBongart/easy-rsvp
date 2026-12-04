@@ -563,6 +563,14 @@ provided; Bon App's accepted risks do not transfer.
   accountless. No password-policy or token-entropy redesign is justified merely
   by copying Bon App's review categories.
 
+- [ ] **2.6 P2 — Retain personal data only as long as needed.** Since
+  2026-12, the nightly `bin/rails events:archive` replaces the title,
+  description, and guest names of events a year after they took place and
+  detaches their images for `images:purge`, keeping the rows the statistics
+  count (see AGENTS.md, Event archiving). Still open: a retention period for
+  local `db/backups/` archives and pulled development copies, which keep the
+  original content, and a check of Honeybadger, Scout, and Dokku log retention.
+
 ## Phase 3 — Documentation and operational clarity
 
 - [x] **3.1 P2 — Close onboarding and feature-documentation gaps.** The README

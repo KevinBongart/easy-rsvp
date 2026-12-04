@@ -187,7 +187,23 @@ counts; it never prints event content. Blobs something else still uses are
 only detached. If a stored file can't be deleted, the task logs its key and
 exits non-zero. Preview the next run without deleting anything with
 `dokku run easy-rsvp env DRY_RUN=1 bin/rails images:purge`, and run it by hand
-without `DRY_RUN`. Bundler-audit, Brakeman, and Rails Omakase are
+without `DRY_RUN`.
+
+A second `cron` entry runs `bin/rails events:archive` daily at 03:47 UTC, before
+the image cleanup. It archives events whose date and creation are both more than
+a year old: the title becomes "Archived event", the description a fixed
+sentence, and every guest name "Archived RSVP", while responses, dates, and spam
+state stay, so the admin statistics do not change. Embedded images are detached
+and deleted by that night's `images:purge`. Guests following an old link get a
+"This event has been archived" page (410 Gone); the organizer link shows only
+the yes/maybe/no counts. A run archives at most 500 events, one transaction
+each, and prints a single line of counts. Preview it with
+`dokku run easy-rsvp env DRY_RUN=1 bin/rails events:archive`. A non-zero exit
+means some events failed; each is reported to Honeybadger by id and retried the
+next night. Archiving does not reach old database backups, Honeybadger, Scout,
+or server logs.
+
+Bundler-audit, Brakeman, and Rails Omakase are
 gates in `bin/ci`. Pull requests that change
 only Markdown files or files under `docs/` skip the expensive application checks.
 A documentation-only commit on `main` also skips the production deploy.

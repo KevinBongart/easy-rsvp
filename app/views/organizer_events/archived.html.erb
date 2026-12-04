@@ -1,0 +1,19 @@
+<% content_for :title, "Event archived · Easy RSVP" %>
+
+<h1>This event has been archived</h1>
+
+<p>
+  Your event took place on <%= @event.date.to_fs(:week_day_and_date) %>.
+  Easy RSVP removes an event's details and guest names a year after it takes place,
+  so there is nothing left to edit or share.
+</p>
+
+<h2>RSVPs</h2>
+
+<ul>
+  <% Rsvp::RESPONSES.each do |response| %>
+    <li><%= response.to_s.titleize %>: <%= @response_counts.fetch(response.to_s, 0) %></li>
+  <% end %>
+</ul>
+
+<p><%= link_to "Create a new event", root_path %></p>

@@ -25,12 +25,25 @@ class Event < ApplicationRecord
   # How long images of spam stay stored after the mark or flag (see
   # Event::SpamImages).
   SPAM_IMAGE_RETENTION = 30.days
+  # Events are archived this long after they took place (see #archive!).
+  ARCHIVE_AFTER = 1.year
+  # What an archived event shows instead of its own text. Never blank: the
+  # title also makes the URL slug ("archived-event").
+  ARCHIVED_TITLE = "Archived event".freeze
+  ARCHIVED_DESCRIPTION = "<div>This event took place more than a year ago. Its details and guest names have been removed.</div>".freeze
 
   has_many :rsvps, dependent: :destroy
   has_rich_text :body
 
   scope :spam, -> { where.not(spam_at: nil) }
   scope :not_spam, -> { where(spam_at: nil) }
+  # Took place, and was created, more than ARCHIVE_AFTER ago. The creation
+  # time also counts because organizers mistype years: an event created last
+  # week for 0001-12-31 is still upcoming. Spam is archived like any event.
+  scope :due_for_archiving, ->(now) do
+    cutoff = now - ARCHIVE_AFTER
+    where(archived_at: nil, date: ...cutoff.to_date, created_at: ...cutoff)
+  end
   # Not flagged, not decided by an admin, and never scored by Jev.
   scope :without_spam_review, -> { where(spam_source: nil, spam_score: nil) }
   # Spam whose images are due for deletion (Event::SpamImages).
@@ -77,6 +90,39 @@ class Event < ApplicationRecord
 
   def spam?
     spam_at.present?
+  end
+
+  def archived?
+    archived_at.present?
+  end
+
+  # Replaces everything the organizer and guests wrote with fixed text and
+  # keeps what the admin statistics count: the event row with its dates,
+  # publication and spam state, and every RSVP with its response. Returns
+  # false if the event was already archived.
+  #
+  # The writes skip callbacks on purpose: the archived text must not re-run
+  # the spam check or queue a Jev review, and updated_at must keep meaning
+  # "last edited by its organizer" (see automatic_spam_unedited_since).
+  #
+  # Embedded images are only detached here. Their files go in the nightly
+  # images:purge (OrphanedImages), which keeps any image another description
+  # still uses, and legacy uploads the description linked to become
+  # unreferenced the same way.
+  def archive!(now: Time.current)
+    with_lock do
+      next false if archived?
+
+      update_columns(title: ARCHIVED_TITLE, archived_at: now)
+      ActionText::RichText.upsert({ record_type: "Event", record_id: id, name: "body", body: ARCHIVED_DESCRIPTION },
+        unique_by: %i[record_type record_id name])
+      ActiveStorage::Attachment.where(record_type: "ActionText::RichText", name: "embeds",
+        record_id: ActionText::RichText.where(record: self, name: "body").select(:id)).delete_all
+      rsvps.update_all(name: Rsvp::ARCHIVED_NAME)
+      LegacyEventBodyConflict.where(event: self).delete_all
+      reload
+      true
+    end
   end
 
   # The save that just happened made the event spam: it was not before, or

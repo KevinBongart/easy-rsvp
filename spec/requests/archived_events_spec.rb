@@ -1,0 +1,90 @@
+require 'rails_helper'
+
+RSpec.describe 'Archived events', type: :request do
+  let!(:event) do
+    create(:event, title: 'Birthday at 12 Example Street', date: 13.months.ago.to_date, created_at: 14.months.ago).tap do |event|
+      create(:rsvp, event:, name: 'Jane Doe', response: 'yes')
+      create(:rsvp, event:, name: 'John Doe', response: 'maybe')
+      event.archive!
+    end
+  end
+  let(:rsvp) { event.rsvps.first }
+
+  def expect_archived
+    expect(response).to have_http_status(:gone)
+    expect(response.media_type).to eq('text/html')
+    expect(response.headers['X-Robots-Tag']).to eq('noindex, nofollow')
+    expect(response.body).to include('This event has been archived')
+    expect(response.body).not_to include('Archived RSVP')
+  end
+
+  it 'tells guests the event was archived, on its current and former URLs' do
+    get event_path(event)
+    expect_archived
+
+    get "/#{event.hashid}-birthday-at-12-example-street"
+    expect_archived
+  end
+
+  it 'has no calendar file' do
+    get calendar_event_path(event, format: :ics)
+    expect_archived
+  end
+
+  it 'takes no more RSVPs and deletes none' do
+    expect { post event_rsvps_path(event), params: { rsvp: { name: 'Late guest' }, commit: 'Yes' } }.not_to change(Rsvp, :count)
+    expect_archived
+
+    expect { delete event_rsvp_path(event, rsvp) }.not_to change(Rsvp, :count)
+    expect_archived
+  end
+
+  it 'shows its organizer how many guests responded, without names or anything to change' do
+    get event_admin_path(event, event.admin_token)
+
+    expect(response).to have_http_status(:ok)
+    expect(response.headers['X-Robots-Tag']).to eq('noindex, nofollow')
+    page = Nokogiri::HTML(response.body)
+    expect(page.at_css('h1').text).to eq('This event has been archived')
+    expect(page.css('li').map { it.text.squish }).to eq([ 'Yes: 1', 'Maybe: 1', 'No: 0' ])
+    expect(response.body).not_to include('Archived RSVP', 'Edit event', event.admin_token, 'Unpublish')
+    expect(page.css('form')).to be_empty
+  end
+
+  it 'refuses every organizer change' do
+    get edit_event_admin_path(event, event.admin_token)
+    expect_archived
+
+    patch event_admin_path(event, event.admin_token), params: { event: { title: 'New title' } }
+    expect_archived
+
+    post toggle_publish_event_admin_path(event, event.admin_token)
+    expect_archived
+
+    patch event_admin_rsvp_path(event, event.admin_token, rsvp), params: { rsvp: { name: 'Jane', response: 'no' } }
+    expect_archived
+
+    delete event_admin_rsvp_path(event, event.admin_token, rsvp)
+    expect_archived
+
+    delete event_admin_path(event, event.admin_token)
+    expect_archived
+
+    expect(event.reload).to have_attributes(title: 'Archived event', published: true)
+    expect(event.rsvps.pluck(:name, :response)).to contain_exactly([ 'Archived RSVP', 'yes' ], [ 'Archived RSVP', 'maybe' ])
+  end
+
+  it 'still needs the organizer token' do
+    get event_admin_path(event, 'wrong-token')
+
+    expect(response).to have_http_status(:not_found)
+  end
+
+  it 'is badged on the admin dashboard, keeping its RSVP count' do
+    get admin_events_path, headers: dashboard_headers
+
+    row = Nokogiri::HTML(response.body).css('tbody tr').find { it.text.include?('Archived event') }
+    expect(row.text.squish).to include('Archived event archived')
+    expect(row.css('td')[2].text.squish).to eq('2')
+  end
+end
