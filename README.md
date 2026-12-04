@@ -194,7 +194,8 @@ the image cleanup. It archives events whose date and creation are both more than
 a year old: the title becomes "Archived event", the description a fixed
 sentence, and every guest name "Archived RSVP", while responses, dates, and spam
 state stay, so the admin statistics do not change. Embedded images are detached
-and deleted by that night's `images:purge`. Guests following an old link get a
+and deleted by the following `images:purge` runs (at most 50 images a night,
+shared with spam and orphan cleanup). Guests following an old link get a
 "This event has been archived" page (410 Gone); the organizer link shows only
 the yes/maybe/no counts. A run archives at most 500 events, one transaction
 each, and prints a single line of counts. Preview it with

@@ -20,7 +20,12 @@ class RsvpsController < ApplicationController
     response = Rsvp::RESPONSES.find { |r| r == params[:commit].downcase.to_sym }
     @rsvp = @event.rsvps.new(rsvp_params.merge(response: response))
 
-    if @rsvp.save
+    # Event#archive! renames every guest under this row lock, so an RSVP saved
+    # while the event is being archived cannot keep a real name.
+    saved = @event.with_lock { !@event.archived? && @rsvp.save }
+    return render_archived_event if @event.archived?
+
+    if saved
       session[@event.hashid] ||= []
       session[@event.hashid] << @rsvp.hashid
 

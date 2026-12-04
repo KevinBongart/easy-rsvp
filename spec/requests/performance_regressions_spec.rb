@@ -130,9 +130,10 @@ RSpec.describe "Core request performance", type: :request do
       expect_metrics(
         measurement,
         label: "RSVP creation with #{existing_count} existing RSVPs",
-        max_queries: 2,
+        # The second Event read is the row lock against Event#archive!.
+        max_queries: 3,
         max_allocations: 20_000,
-        instances: { "Event" => 1 }
+        instances: { "Event" => 2 }
       )
     end
   end

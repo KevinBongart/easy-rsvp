@@ -141,16 +141,19 @@ asset-compilation, and RSpec checks.
     record, and `updated_at` keeps its "last organizer edit" meaning for
     `automatic_spam_unedited_since`. Archived events are never Jev examples.
   - Images: embeds are detached (attachment rows deleted) and legacy upload
-    links disappear with the description; the next `images:purge` deletes the
-    now-unused blobs through `OrphanedImages` (logged as `unattached_upload`
-    or `unreferenced_legacy_upload`), keeping any blob another description or
+    links disappear with the description; the following `images:purge` runs
+    (at most 50 blobs a night, shared with spam and orphan cleanup) delete the
+    now-unused blobs through `OrphanedImages`, logged as `unattached_upload`
+    or `unreferenced_legacy_upload`, keeping any blob another description or
     record still uses. There is no placeholder image.
   - Pages: public page, calendar, and public RSVP routes answer
     `410 Gone` with `events/archived` (noindex), for guests and admin
     previews alike. The organizer page (token still required) shows a
     read-only summary: the date and yes/maybe/no counts, no names, no forms;
     every organizer change answers the same `410`. Operator-marked spam keeps
-    its removed page for the organizer.
+    its removed page for the organizer. `RsvpsController#create` saves under
+    the event's row lock and re-checks `archived?`, so an RSVP sent while the
+    event is archived is refused instead of keeping a real name.
   - Runs: one transaction per event, at most `MAXIMUM_EVENTS_PER_RUN` (500)
     per run, one summary line of counts (`due_events`, `archived_events`,
     `archived_rsvps`, `failed_events`), never content. `DRY_RUN=1` runs the

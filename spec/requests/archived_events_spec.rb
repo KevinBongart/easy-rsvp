@@ -39,6 +39,16 @@ RSpec.describe 'Archived events', type: :request do
     expect_archived
   end
 
+  it 'takes no RSVP for an event archived after the guest opened it' do
+    open_event = create(:event, date: 13.months.ago.to_date, created_at: 14.months.ago)
+    allow(Event).to receive(:find_by_hashid!).and_wrap_original do |find, *args|
+      find.call(*args).tap { Event.find(it.id).archive! }
+    end
+
+    expect { post event_rsvps_path(open_event), params: { rsvp: { name: 'Late guest' }, commit: 'Yes' } }.not_to change(Rsvp, :count)
+    expect_archived
+  end
+
   it 'shows its organizer how many guests responded, without names or anything to change' do
     get event_admin_path(event, event.admin_token)
 
