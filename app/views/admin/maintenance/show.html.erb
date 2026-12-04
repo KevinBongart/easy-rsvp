@@ -86,7 +86,7 @@
   <% else %>
     <p>Counted by each <code>images:purge</code> run; none has finished yet.</p>
   <% end %>
-  <p>Stored images now: <%= number_with_delimiter(@report.stored_image_count) %> (<%= number_to_human_size(@report.stored_image_bytes) %>).</p>
+  <p>Stored files now, resized copies included: <%= number_with_delimiter(@report.stored_file_count) %> (<%= number_to_human_size(@report.stored_file_bytes) %>).</p>
 </section>
 
 <section aria-labelledby="health-heading" class="mb-4">

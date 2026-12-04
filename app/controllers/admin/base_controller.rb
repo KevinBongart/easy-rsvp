@@ -6,9 +6,10 @@ module Admin
 
     private
 
-    # Each admin page shows the nightly task alert; loading a page also
-    # sends the one Honeybadger notice for a task found overdue.
-    def check_nightly_tasks
+    # Each admin page shows the nightly task and Jev alerts. Loading a page
+    # also sends the one Honeybadger notice for a task found overdue, which
+    # nothing else would notice while there is only one nightly task.
+    def load_admin_alerts
       @nightly_tasks = NightlyTask.all
       @nightly_tasks.each(&:notify_if_overdue)
       @spam_review_status = SpamReviewStatus.current

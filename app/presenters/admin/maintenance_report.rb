@@ -36,9 +36,11 @@ module Admin
       nightly_tasks.find { it.name == "images:purge" }&.last_counted_run
     end
 
-    def stored_image_count = ActiveStorage::Blob.count
+    # Every stored file, resized copies included, unlike the counts of images
+    # due (ImageCleanup#due).
+    def stored_file_count = ActiveStorage::Blob.count
 
-    def stored_image_bytes = ActiveStorage::Blob.sum(:byte_size)
+    def stored_file_bytes = ActiveStorage::Blob.sum(:byte_size)
 
     # Events created in the window, by spam_source: nil (legitimate or not yet
     # reviewed), "cleared", "automatic", "operator".

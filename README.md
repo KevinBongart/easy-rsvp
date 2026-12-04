@@ -196,20 +196,23 @@ The Maintenance tab shows, without any event content or guest names: each
 nightly task's last success, last run, and runs of the last 30 days in plain
 words; how many images are still due for deletion by reason, with their size
 and the nights left at 50 a night (counted by each run, since that means
-reading every description); stored images; Jev's status and the last 7 days of
+reading every description); stored files, resized copies included; Jev's status and the last 7 days of
 scores and flags; spam created in the last 24 hours and 7 days; clients
 currently refused event creation; legacy description conflicts awaiting
 review; the deployed release, Ruby, Rails, and PostgreSQL versions with a
 warning below 18 or past end of life; the database size and largest tables;
 and a reminder that backups are made from your computer. Both admin pages show
 a red alert when a nightly task's last run failed or was stopped, or when no
-run succeeded for 50 hours (for example, its cron entry was lost). Honeybadger
-gets one notice per incident: from the first failing run, or from the first
-page view or run that finds a task overdue.
+run succeeded for 50 hours (for example, its cron entry was lost, or runs keep
+being killed mid-way). Honeybadger gets one notice per incident: from the
+first failing run, or from the first admin page view that finds a task
+overdue. While `images:purge` is the only nightly task, nothing else notices
+a missed or dropped cron: without a check-in, you only learn about it by
+opening an admin page.
 
-Optional: to be emailed even when the whole app is down, create a check-in in
-Honeybadger (Check-Ins, schedule "every day", a grace period of a few hours)
-and set its id on Dokku:
+Recommended: to be emailed when the task stops running, even when the whole
+app is down, create a check-in in Honeybadger (Check-Ins, schedule "every
+day", a grace period of a few hours) and set its id on Dokku:
 `dokku config:set easy-rsvp HONEYBADGER_CHECKIN_IMAGES_PURGE=<check-in id>`.
 Each successful real run then reports in; the Maintenance tab shows whether
 the variable is set. Bundler-audit, Brakeman, and Rails Omakase are

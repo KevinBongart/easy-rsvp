@@ -47,7 +47,7 @@ RSpec.describe NightlyTask do
   end
 
   describe '.notify_overdue' do
-    it 'reports an overdue task once, until a newer run' do
+    it 'reports an overdue task once, until a newer success' do
       run(:succeeded, at: 3.days.ago)
 
       2.times { described_class.notify_overdue }
@@ -57,9 +57,20 @@ RSpec.describe NightlyTask do
         handled: true, context: { task: 'images:purge' }
       )
 
-      run(nil, at: 1.hour.ago)
+      run(:succeeded, at: 1.hour.ago)
       travel_to(3.days.from_now) { described_class.notify_overdue }
       expect(Rails.error).to have_received(:report).twice
+    end
+
+    it 'reports runs killed night after night once' do
+      run(:succeeded, at: 4.days.ago)
+
+      [ 2.days.ago, 1.day.ago, 1.hour.ago ].each do |started_at|
+        run(nil, at: started_at)
+        described_class.notify_overdue
+      end
+
+      expect(Rails.error).to have_received(:report).once
     end
 
     it 'does not report a failing task again: its failure was reported' do

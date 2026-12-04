@@ -115,6 +115,17 @@ RSpec.describe 'Admin maintenance page', type: :request do
     expect(Rails.error).to have_received(:report).once.with(an_instance_of(MaintenanceRun::Overdue), handled: true, context: { task: 'images:purge' })
   end
 
+  it 'says when an overdue task last started a run that never finished' do
+    run(:succeeded, at: 4.days.ago)
+    run(nil, at: 1.day.ago)
+
+    get admin_maintenance_path, headers: dashboard_headers
+
+    alert = page_html.at_css('#nightly-task-alert-images-purge').text.squish
+    expect(alert).to include('images:purge is overdue', 'and never finished')
+    expect(alert).not_to include('cron entry')
+  end
+
   it 'warns about a PostgreSQL major below 18 and one past its end of life' do
     allow(ActiveRecord::Base.connection).to receive(:database_version).and_return(150_001)
     get admin_maintenance_path, headers: dashboard_headers

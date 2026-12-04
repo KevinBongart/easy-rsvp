@@ -47,20 +47,29 @@ class NightlyTask
 
   # No success for OVERDUE_AFTER, counted from the last run when it never
   # succeeded. A task with no runs at all is never overdue: there is nothing
-  # to count from, so the page says so instead.
+  # to count from, so the page says so instead. A run killed mid-way (a
+  # deploy, an out-of-memory kill) is not a failure: the next night usually
+  # succeeds, and repeated kills make the task overdue.
   def overdue?
-    since = last_success&.started_at || last_run&.started_at
-    since.present? && since < OVERDUE_AFTER.ago
+    overdue_since.present? && overdue_since.started_at < OVERDUE_AFTER.ago
   end
 
-  # One notice per overdue stretch, kept on the latest run, which the next
-  # run replaces. A failing task was reported when it failed.
+  # The last run started but never finished, as opposed to not running at all.
+  def last_run_unfinished? = last_run.present? && !last_run.finished?
+
+  # One notice per overdue stretch, kept on the run the stretch counts from,
+  # which only a new success replaces. A failing task was reported when it
+  # failed.
   def notify_if_overdue
     return unless overdue? && !failing?
-    return unless MaintenanceRun.where(id: last_run.id, overdue_notified_at: nil).update_all(overdue_notified_at: Time.current) == 1
+    return unless MaintenanceRun.where(id: overdue_since.id, overdue_notified_at: nil).update_all(overdue_notified_at: Time.current) == 1
 
     since = last_success ? "since #{last_success.started_at.utc.to_fs(:utc_minutes)}" : "yet"
     Rails.error.report(MaintenanceRun::Overdue.new("#{name} has not succeeded #{since}; see the admin Maintenance page"),
       handled: true, context: { task: name })
   end
+
+  private
+
+  def overdue_since = last_success || last_run
 end

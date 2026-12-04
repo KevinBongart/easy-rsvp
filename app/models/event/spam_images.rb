@@ -68,15 +68,17 @@ class Event::SpamImages
 
   # What #purge_expired would delete without its limit, by reason
   # (ImageCleanup#due): blobs embedded in expired spam and attached to nothing
-  # else, which no other description references.
+  # else, which no other description references. A blob embedded in both
+  # kinds of spam counts once, as operator spam; the purge files it under
+  # whichever event it reaches last.
   def due
     cleanup.read_descriptions
     attached_elsewhere = ActiveStorage::Attachment.where.not(id: embeds_of(expired_events).select(:id)).select(:blob_id)
-    %w[operator automatic].to_h do |spam_source|
-      blobs = ActiveStorage::Blob.where(id: embeds_of(expired_events.where(spam_source:)).select(:blob_id))
-        .where.not(id: attached_elsewhere)
-      [ "#{spam_source}_spam", blobs.reject { cleanup.references.include?(it) } ]
+    operator_spam, automatic_spam = %w[operator automatic].map do |spam_source|
+      ActiveStorage::Blob.where(id: embeds_of(expired_events.where(spam_source:)).select(:blob_id))
+        .where.not(id: attached_elsewhere).reject { cleanup.references.include?(it) }
     end
+    { "operator_spam" => operator_spam, "automatic_spam" => automatic_spam - operator_spam }
   end
 
   private

@@ -7,7 +7,12 @@
       <% if task.failing? %>
         The run that started <%= admin_time_with_age(task.last_run.started_at) %> <%= task.last_run.stopped? ? "was stopped by its safety check" : "failed" %><% if task.last_run.error %>: <code class="text-reset"><%= task.last_run.error %></code>.<% else %>: <%= maintenance_run_summary(task.last_run) %><% end %>
       <% else %>
-        No run has succeeded for more than <%= distance_of_time_in_words(NightlyTask::OVERDUE_AFTER) %>: check that its cron entry is still scheduled (<code class="text-reset">dokku cron:list easy-rsvp</code>).
+        No run has succeeded for more than <%= distance_of_time_in_words(NightlyTask::OVERDUE_AFTER) %>:
+        <% if task.last_run_unfinished? %>
+          the last run started <%= admin_time_with_age(task.last_run.started_at) %> and never finished: something stopped it mid-way, such as a deploy or running out of memory.
+        <% else %>
+          check that its cron entry is still scheduled (<code class="text-reset">dokku cron:list easy-rsvp</code>).
+        <% end %>
       <% end %>
       Last success: <%= task.last_success ? admin_time_with_age(task.last_success.started_at) : "never" %>.
       <% unless controller_name == "maintenance" %><%= link_to "See the Maintenance page", admin_maintenance_path, class: "alert-link" %>.<% end %>

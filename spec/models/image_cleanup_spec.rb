@@ -154,6 +154,21 @@ RSpec.describe ImageCleanup do
       expect(ActiveStorage::Blob.where(id: due.values.flatten.map(&:id))).to be_empty
     end
 
+    it 'counts an image embedded in both kinds of expired spam once' do
+      shared = upload('b' * 23)
+      expired_spam(shared, source: :operator)
+      expired_spam(shared, source: :automatic)
+
+      expect(described_class.new.due.transform_values(&:size))
+        .to include('operator_spam' => 1, 'automatic_spam' => 0)
+
+      result = described_class.run(limit: 100)
+
+      expect(result.deleted_blobs.values.sum).to eq(1)
+      expect(result.deleted_bytes).to eq(23)
+      expect(ActiveStorage::Blob.exists?(shared.id)).to be(false)
+    end
+
     it 'reports what is left after a run reaches its limit, and everything after a dry run' do
       stored_images
 

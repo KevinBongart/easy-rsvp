@@ -1,6 +1,6 @@
 module Admin
   class EventsController < BaseController
-    before_action :check_nightly_tasks, only: :index
+    before_action :load_admin_alerts, only: :index
 
     EVENTS_PER_PAGE = 1000
     RSVP_COUNT_SQL = <<~SQL.squish.freeze

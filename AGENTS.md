@@ -240,9 +240,14 @@ asset-compilation, and RSpec checks.
   writes). Exceptions are raised again. Rows are kept a year. Honeybadger
   hears once per incident: from the first real run that fails or stops after
   one that did not, and from `NightlyTask#notify_if_overdue` (no success for
-  50 hours, deduplicated by `overdue_notified_at` on the latest run; not for
-  a task already failing), which runs after every recorded run and on every
-  admin page load. A task with no runs is never overdue. A successful real
+  50 hours, deduplicated by `overdue_notified_at` on the last success, or on
+  the last run when none succeeded; not for a task already failing), which
+  runs after every recorded run and on every admin page load. A run killed
+  mid-way is not a failure; repeated kills make the task overdue, and the
+  alert then says the last run never finished. A recorded run only notices
+  another task overdue, so while `images:purge` is the only task, a dropped
+  cron entry is noticed on an admin page load or by its Honeybadger check-in.
+  A task with no runs is never overdue. A successful real
   run calls `Honeybadger.check_in` when `HONEYBADGER_CHECKIN_<TASK>` is set
   (`images:purge` → `HONEYBADGER_CHECKIN_IMAGES_PURGE`). A new task adds its
   name and description to `NightlyTask::DESCRIPTIONS` and, for readable
@@ -252,7 +257,8 @@ asset-compilation, and RSpec checks.
   recent runs (30 days, dry runs badged), images still due by reason as
   counted by the last `images:purge` run (`ImageCleanup#due`, the same
   queries and description references as the purge; computing it live means
-  reading every description), stored images, Jev status and 7-day activity,
+  reading every description), stored files (resized copies included, unlike
+  the due counts), Jev status and 7-day activity,
   spam by source over 24 hours and 7 days, clients `RecentEventCreation`
   refuses now, `legacy_event_body_conflicts` awaiting review, release
   (`GIT_REV`), Ruby/Rails/PostgreSQL versions (warning below 18 or past end of
