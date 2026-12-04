@@ -32,7 +32,9 @@ class Event < ApplicationRecord
   # Who decided the event is spam, or not: Event::SpamCheck or Jev flag it
   # (automatic), an operator marks it (operator), or an operator says it is
   # not spam (cleared). A database check ties operator and automatic to
-  # spam_at, and cleared to its absence.
+  # spam_at, and cleared to its absence. Change it only through the commands
+  # below (mark_as_spam!, mark_as_not_spam!, flag_as_spam!), not the enum's
+  # bang methods, which skip spam_at and RecentEventCreation.
   enum :spam_source, { operator: "operator", automatic: "automatic", cleared: "cleared" }, prefix: true
 
   scope :spam, -> { where.not(spam_at: nil) }
@@ -148,7 +150,9 @@ class Event < ApplicationRecord
   end
 
   # Jev's automatic flag (EventSpamReviewJob), with the score that set it. Like
-  # a flag from the Ruby rules, the organizer can edit it away.
+  # a flag from the Ruby rules, the organizer can edit it away. It overwrites
+  # whatever decision is there, so the caller must check spam_review_needed?
+  # under the row lock first.
   def flag_as_spam!(score:)
     update_columns(spam_at: Time.current, spam_source: :automatic, spam_score: score)
     RecentEventCreation.record_spam!(self)
