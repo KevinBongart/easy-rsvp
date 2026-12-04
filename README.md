@@ -7,7 +7,8 @@ Read more: https://www.kevinbongart.net/projects/easy-rsvp.html
 ## Development
 
 Use Ruby from `.ruby-version`, Node from `.node-version`, and a running local
-PostgreSQL server:
+PostgreSQL server. CI tests against PostgreSQL 18 (`cimg/postgres:18.7`); use
+PostgreSQL 18 locally too (`brew install postgresql@18`):
 
 ```sh
 test -e .env || cp .env.sample .env
@@ -30,13 +31,13 @@ separate organizer URL containing a secret token. Anyone with the organizer URL
 can edit or publish the event and manage all its RSVPs; that token does not grant
 access to the site-wide dashboard.
 
-Guests can delete only RSVPs created in their current browser session. When an
-event is unpublished, its public page is unavailable and guests cannot add or
-delete RSVPs, including ones their session previously created. Existing RSVPs
-are preserved. The organizer can still edit the event and its RSVPs, and
-republishing restores public access. Deleting an event through its
-token-authorized endpoint also deletes its RSVPs, although the current interface
-does not expose an event-deletion control.
+Guests can delete only RSVPs created in their current browser session (its 100
+most recent). When an event is unpublished, its public page is unavailable and
+guests cannot add or delete RSVPs, including ones their session previously
+created. Existing RSVPs are preserved. The organizer can still edit the event
+and its RSVPs, and republishing restores public access. Deleting an event
+through its token-authorized endpoint also deletes its RSVPs, although the
+current interface does not expose an event-deletion control.
 
 Events are date-only by default. A disclosure reveals optional start, end, and
 browser-detected IANA time-zone fields. Entering either time requires both; a bare
@@ -65,6 +66,7 @@ the deployment environment in production.
 | `HONEYBADGER_API_KEY` | Production exception reports and postdeploy markers. |
 | `DOKKU_HOST` | CircleCI deploys and the guarded production database tasks. |
 | `DOKKU_PG_SERVICE` | Production database backup/import tasks only. |
+| `BACKUP_GPG_RECIPIENT` | GPG key that encrypts `db:backup_production` archives; local only. |
 | `PG_BIN` | Optional PostgreSQL client directory when automatic discovery is unsuitable. |
 | `FIREFOX_BINARY` | Optional nonstandard Firefox path for browser specs. |
 | `SCOUT_APM_API_KEY` | Optional Scout APM reporting in production. |
@@ -194,32 +196,81 @@ A documentation-only commit on `main` also skips the production deploy.
 
 ## Back up the production database
 
-Create a private, timestamped PostgreSQL archive and download it to the ignored
-`db/backups/` directory:
+Create a private, timestamped, GPG-encrypted PostgreSQL archive and download it
+to the ignored `db/backups/` directory:
 
 ```sh
 bin/rails db:backup_production
 ```
 
 The task requires `DOKKU_HOST` and `DOKKU_PG_SERVICE`, using the same settings
-as the development database import below. It creates a temporary export on
-Dokku, downloads it through a reserved local partial file, checks the
-archive catalog and reads the complete archive with `pg_restore`, publishes it
-with owner-only permissions, and removes the remote temporary file. Cleanup
-failure makes the task fail and reports the exact remote path. It does not
-change either the production or development database. Treat every downloaded
-archive as production user data and keep it out of source control.
+as the development database import below, plus `BACKUP_GPG_RECIPIENT`: the
+fingerprint (preferred) or email of a public key in your GPG keyring, such as
+your own. Encrypting needs only the public key, so making a backup never asks
+for a passphrase. Before contacting the server, the task makes a test
+encryption, so a missing, expired, revoked or untrusted key stops it early.
+Set all three in your untracked `.env`, or inline:
+
+```sh
+DOKKU_HOST=root@your-dokku-host DOKKU_PG_SERVICE=your-service-name \
+  BACKUP_GPG_RECIPIENT=YOUR_KEY_FINGERPRINT bin/rails db:backup_production
+```
+
+It creates a temporary export on Dokku and removes it after downloading it to an
+owner-only `db/backups/easy-rsvp-plaintext-*` directory. It checks the archive
+catalog and reads the complete archive with `pg_restore`, encrypts it to the
+recipient, deletes the plaintext directory (also on failure or Ctrl-C), and
+publishes `db/backups/easy-rsvp-production-<timestamp>.pgdump.gpg` with mode
+`0600` through a reserved partial file. Remote cleanup failure makes the task
+fail and reports the exact remote path. Only a hard kill (`kill -9`, power loss)
+can leave a plaintext directory behind; the next backup or restore warns about
+it, and you should delete it. The task does not change either the production or
+development database.
+
+The laptop copy is not a backup on its own: copy the `.pgdump.gpg` files
+somewhere else too (an external drive or cloud storage). They are useless
+without your GPG secret key, so back that key up separately.
+
+To restore the newest encrypted backup into local `events_development` (GPG asks
+for your passphrase), with the same guards and automatic rollback as the import
+below:
+
+```sh
+bin/rails db:restore_production_backup
+bin/rails db:restore_production_backup BACKUP=db/backups/easy-rsvp-production-20261125T120000Z.pgdump.gpg
+```
+
+The decrypted copy is deleted, but the previous development data stays
+unencrypted in `tmp/database_backups/easy-rsvp-development-before-*.pgdump`;
+delete it once the restore is verified.
+
+To inspect or restore an archive by hand, decrypt it on the fly:
+
+```sh
+gpg --decrypt db/backups/easy-rsvp-production-<timestamp>.pgdump.gpg | pg_restore --list
+gpg --decrypt db/backups/easy-rsvp-production-<timestamp>.pgdump.gpg \
+  | pg_restore --no-owner --no-acl --dbname=some_disposable_database
+```
 
 These checks catch truncation and archive read errors, but only a successful
 restore proves that a backup is usable. Before an irreversible migration,
 restore the new archive into a disposable local database and inspect the data.
+
+## Upgrade production PostgreSQL
+
+Follow [the PostgreSQL upgrade runbook](docs/POSTGRESQL_UPGRADE.md) to move the
+Dokku PostgreSQL service to a new major version. It starts with
+`bin/rails db:backup_production` and keeps the old service for rollback.
 
 ## Refresh development data from Dokku
 
 Stop local Rails servers/consoles holding database connections, and ensure
 `events_development` exists (`bin/rails db:create` on first setup). You need SSH
 and SCP access to the Dokku server, plus `pg_dump`, `pg_restore`, `dropdb`, and
-`createdb` compatible with the production PostgreSQL version.
+`createdb` from the production PostgreSQL major version or newer: `pg_restore`
+cannot read an archive made by a newer `pg_dump` ("unsupported version in file
+header"). Both tasks use the newest installed Homebrew `postgresql@N` or
+`/usr/lib/postgresql/N` tools before falling back to `PATH`.
 
 Set `DOKKU_HOST` to the SSH destination and `DOKKU_PG_SERVICE` to the linked
 Dokku **PostgreSQL service** (which can differ from the app name). Both are
@@ -240,7 +291,7 @@ restore the previous local database automatically if replacement fails.
 | --- | --- |
 | `DOKKU_PG_SERVICE` | Required linked PostgreSQL service name; no guessed default |
 | `DOKKU_HOST` | Required SSH destination, e.g. `root@your-dokku-host`; no default |
-| `PG_BIN` | Directory containing PostgreSQL tools, if automatic discovery selects the wrong version or finds none |
+| `PG_BIN` | Directory containing PostgreSQL tools, overriding the newest-version discovery |
 | `CONFIRM_PULL_PRODUCTION` | Set to exactly `events_development` for an intentional noninteractive replacement |
 
 Also set `DOKKU_HOST` in CircleCI project environment variables before deploying.
