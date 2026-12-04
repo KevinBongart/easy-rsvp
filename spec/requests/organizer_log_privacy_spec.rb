@@ -23,7 +23,6 @@ RSpec.describe 'Organizer log privacy', type: :request do
   it 'labels Scout traces without the organizer token' do
     event = create(:event)
     scout_request = ScoutApm::TrackedRequest.new(ScoutApm::Agent.instance.context, ScoutApm::FakeStore.new)
-    scout_request.annotate_request(uri: event_admin_path(event, event.admin_token))
     Thread.current[:scout_request] = scout_request
 
     get event_admin_path(event, event.admin_token)
@@ -32,6 +31,10 @@ RSpec.describe 'Organizer log privacy', type: :request do
     expect(scout_request.annotations[:uri]).to eq("/#{event.to_param}/admin/[FILTERED]")
   ensure
     Thread.current[:scout_request] = nil
+  end
+
+  it 'runs with Scout instrumenting controllers as in production' do
+    expect(ActionController::Base.ancestors).to include(ScoutApm::Instruments::ActionControllerBaseInstruments)
   end
 
   it 'leaves error reports to Honeybadger instead of Scout' do
