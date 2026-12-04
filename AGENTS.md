@@ -36,13 +36,19 @@ model when applying the playbook's authentication and ownership guidance.
   no `legacy_hashid` and answer 404 to theirs. Events the previous release
   created during that deploy hold `Event::PENDING_LEGACY_HASHID` until their
   hashid link is first followed. `Event.find_by_link_id!` resolves both for
-  every public, RSVP, organizer, and admin lookup. Sessions (RSVP ownership,
-  `ManagedEvents`) and calendar UIDs still key on the hashid, which never
-  appears in a new link; removing hashid-rails is a follow-up.
+  every public, RSVP, organizer, and admin lookup. `ManagedEvents`,
+  `OwnedRsvps` (RSVP hashids, and its fold of per-event legacy session keys),
+  and calendar UIDs still use hashids, which never appear in a new event link;
+  removing hashid-rails is a follow-up.
 - Organizer URLs additionally carry `Event#admin_token`, generated as a UUID.
   Organizer actions must match both the event and its token.
-- Public RSVP deletion uses event-scoped session hashids. Organizer RSVP
-  mutations find the response through the token-authorized event's association.
+- Public RSVP deletion checks `OwnedRsvps`: the 100 most recent RSVP hashids
+  this browser created, under one session key so the 4 KB cookie cannot
+  overflow. Older per-event session keys are folded into it on first read and
+  deleted, so rolling back to a release that reads the per-event keys leaves
+  guests unable to delete RSVPs recorded since; organizers can still remove them.
+  Organizer RSVP mutations find the response through the token-authorized
+  event's association.
 - The cross-event `/admin/events` dashboard uses HTTP Basic authentication from
   `ADMIN_USER` and `ADMIN_PASSWORD`, applied directly by
   `Admin::EventsController`. The separately named `Organizer*Controller` classes
@@ -65,7 +71,7 @@ Verified against the repository on 2026-09-18; the version files remain authorit
 | --- | --- |
 | Runtime | Ruby as pinned in `.ruby-version`; Rails as resolved in `Gemfile.lock` |
 | Framework defaults | `config.load_defaults 8.1`, with a SHA-1 key-generator compatibility hold |
-| Database | PostgreSQL; `events_development`, `events_test`, `events_production` |
+| Database | PostgreSQL 18 in CI (`cimg/postgres:18.7`); production moves from 15.1 per `docs/POSTGRESQL_UPGRADE.md`; `events_development`, `events_test`, `events_production` |
 | UI | ERB, Simple Form, Bootstrap 5.3.8 |
 | Assets | Propshaft, dartsass-rails, jsbundling-rails/esbuild, Turbo, Stimulus, Action Text/Trix 2.1.19; browser packages locked with npm |
 | Storage | Active Storage; disk in development/test, S3 in production |
@@ -140,7 +146,9 @@ asset-compilation, and RSpec checks.
   and adds `rel="nofollow ugc noopener noreferrer"` to every rendered link; Action
   Text ignores its tag/attribute lists when a scrubber is set, so the scrubber
   carries them itself. `Event#spam_at` marks spam (`Event.spam` / `Event.not_spam` scopes) and
-  `Event#spam_source` records who marked it. `Event::SpamCheck` runs on every
+  `Event#spam_source`, a string enum, records who decided: `automatic` (flagged
+  by the Ruby rules or Jev), `operator` (marked by an admin), or `cleared` (an
+  admin said not spam). `Event::SpamCheck` runs on every
   save that changes the title or body and marks matches as `automatic`; it has
   named title and body rules tuned on the 2026-11 production snapshot (see the
   class comment). Its `non_editor_html` rule assumes the Trix editor. Public and
@@ -163,10 +171,13 @@ asset-compilation, and RSpec checks.
   captions, and content attachments counts because Action Text renders it. The admin
   dashboard lists spam only under its Spam filter (`spam=1`) with creation
   times, badges automatic marks, and never counts spam in the stats. Each row
-  has confirmed Mark spam / Not spam buttons; admin marks are `operator` marks
-  set with `update_columns`, bypassing the save-time check. Not spam sets
-  `spam_source = "cleared"` (with no `spam_at`) so automatic checks skip the
-  event afterwards.
+  has confirmed Mark spam / Not spam buttons (`mark_spam` / `mark_not_spam`),
+  which call `Event#mark_as_spam!` (an `operator` mark) and
+  `Event#mark_as_not_spam!`; Jev's flag is `Event#flag_as_spam!`. These spam
+  commands write with `update_columns`, bypassing the save-time check,
+  validations and `updated_at`, and update `RecentEventCreation` themselves.
+  Not spam sets `spam_source` to `cleared` (with no `spam_at`) so automatic
+  checks skip the event afterwards.
 - Spam images (`Event::SpamImages`): Active Storage's blob and representation
   redirect/proxy controllers get `HidesOperatorSpamImages` prepended
   (`config/initializers/spam_images.rb`), which narrows `blob_scope` so the
@@ -185,7 +196,7 @@ asset-compilation, and RSpec checks.
     and of `automatic` flags whose `spam_at` and the event's `updated_at` are
     both older than 30 days. Every title or description edit touches `updated_at` and re-runs the
     check, so an organizer who edits keeps the images whether the flag stays
-    or goes; Jev's flag uses `update_columns`, hence both columns. Cleared
+    or goes; Jev's flag (`flag_as_spam!`) leaves `updated_at` alone, hence both columns. Cleared
     events and events edited out of spam never match, and the event is
     re-checked under its row lock before each attachment goes.
   - `OrphanedImages`: blobs older than 2 days (`GRACE_PERIOD`; direct
@@ -232,8 +243,18 @@ asset-compilation, and RSpec checks.
   and no admin has decided on. The job is queued after commit on the in-process
   async adapter (two threads inside each Puma process; no worker process, so a
   restart can drop it), stores Jev's advertising score in
-  `Event#spam_score`, and flags the event `automatic` at `THRESHOLD` (0.9); the
+  `Event#spam_score`, and flags the event `automatic` at `THRESHOLD` (0.9) with
+  `Event#flag_as_spam!`; the
   organizer clears it the same way, by editing, which queues a new review.
+  Each call costs TypeSafe credits, and once they run out (HTTP 402) Jev fails
+  open for every event. So a text edit always resets `spam_score` (written
+  even when the loaded copy already reads nil, since a review may have landed
+  meanwhile), and a job skips an event that already has a score
+  (`spam_review_needed?`), so a backlog of queued reviews collapses to about
+  one call per worker thread (jobs that start before any has scored all call).
+  Each text version that gets reviewed still costs a call (jobs usually
+  start right after their save commits), so what bounds spending is the
+  organizer rate limit (below).
   Errors fail open, so `SpamReviewStatus` (one row, `id = 1`) records Jev's
   health across restarts:
   - Columns: `last_succeeded_at`, the current streak's `failing_since` and
@@ -265,7 +286,10 @@ asset-compilation, and RSpec checks.
   time and are never examples. Masking truncates first and uses bounded
   regexes, because it runs on untrusted text under `Regexp.timeout`. Text is masked before it leaves the app (links reduced to domains,
   emails, phones, street addresses, UK postcodes); link targets hidden behind
-  anchor text are appended as domains. Evaluated on the 2026-11 snapshot: 0.9
+  anchor text are appended as domains. Jev sees the same text guests do, as
+  `Event::SpamCheck` defines it (`readable_html` / `visible_text`): captions
+  and the HTML stored in content attachments included, whitespace collapsed.
+  Evaluated on the 2026-11 snapshot: 0.9
   flagged 5 of 11,368 legitimate events and caught 29 of 40 adversarial spam
   pages the Ruby rules missed; balanced examples removed those false positives
   without losing recall.
@@ -281,11 +305,11 @@ asset-compilation, and RSpec checks.
   that becomes spam, whatever decided it. The counter row records it
   (`spam_at`): at creation when the Ruby rules flag the event, by `Event`
   after save when an edit makes it spam (`became_spam?`), and by
-  `RecentEventCreation.record_spam!` from the writes that skip callbacks
-  (`EventSpamReviewJob`, admin Mark spam). It sticks: deleting the event or
+  `RecentEventCreation.record_spam!` from the spam commands that skip callbacks
+  (`Event#flag_as_spam!` for Jev, `Event#mark_as_spam!` for admin Mark spam). It sticks: deleting the event or
   editing the spam away does not lift the block, because the code is public
   and either would otherwise cost a spammer one request. Only admin "Not spam"
-  (`clear_spam!`) or the 2-hour expiry lifts it. A wrongly flagged organizer
+  (`Event#mark_as_not_spam!`, which calls `clear_spam!`) or the 2-hour expiry lifts it. A wrongly flagged organizer
   can still edit their event to clear its flag, but can't create another event
   from that IP (or IPv6 /64) for up to 2 hours. Clients are keyed by an HMAC of
   the remote IP (IPv6 reduced to its /64), never the raw address and never
@@ -311,12 +335,18 @@ asset-compilation, and RSpec checks.
   opens the page before and after responding, so a room at the RSVP limit
   needs about 400); direct uploads, 20 per 10 minutes and 60 per
   day, counted whether accepted or not (no legitimate event embeds more than
-  2 images). Refusals are 429 with a neutral "Please try again later."
-  message: a page (`application/rate_limited`) for RSVPs and event pages, JSON `{ error: }`
+  2 images); organizer event saves and publish toggles, 30 per 10 minutes and
+  100 per day across all events, counted before the token is checked (each
+  text edit queues a paid Jev review; the burst limit is a save every 20
+  seconds, far above an organizer fixing typos, and the daily cap bounds one
+  address to 100 reviews a day). Refusals are 429 with a neutral "Please try
+  again later." message: a page (`application/rate_limited`, rendered by
+  `RateLimitedPerClient#render_rate_limited` with the controller's
+  `LIMITED_MESSAGE`) for RSVPs, event pages, and organizer saves, JSON `{ error: }`
   for uploads, which `rich_text_controller.js` recognizes by status and
-  explains under the editor. Organizer RSVP edits are token-gated and not
-  limited, so an organizer can clean up a flood. Admin sign-ins are not
-  limited: `ADMIN_PASSWORD` must be a long random secret.
+  explains under the editor. Organizer RSVP edits, viewing, and deletion are
+  token-gated and not limited, so an organizer can clean up a flood. Admin
+  sign-ins are not limited: `ADMIN_PASSWORD` must be a long random secret.
 - Browser policies: an enforced Content Security Policy
   (`config/initializers/content_security_policy.rb`) and a `Permissions-Policy`
   header (`config/initializers/permissions_policy.rb`; Rails' DSL still sends
@@ -429,14 +459,27 @@ recovery files are documented in the [README](README.md). Adding or testing its
 code is separate from running an actual production import.
 `db:backup_production` uses the same guarded export path to create a timestamped
 archive under ignored `db/backups/` without changing either database. It checks
-the archive catalog and reads the complete archive, but only a disposable restore
-drill proves usability; require that drill before destructive use.
+the archive catalog and reads the complete archive, then encrypts it to
+`BACKUP_GPG_RECIPIENT` (checked with a test encryption to `/dev/null` before
+the server is contacted). Only `easy-rsvp-production-<timestamp>.pgdump.gpg` is kept; the
+plaintext lives in an owner-only `easy-rsvp-plaintext-*` directory removed in a
+block-form `Dir.mktmpdir`. `db:restore_production_backup` (`BACKUP=path`,
+default newest) decrypts one the same way and reuses the pull's guarded
+replace-and-rollback path. Only a disposable restore drill proves usability;
+require that drill before destructive use.
+These tasks use the newest installed PostgreSQL client tools (`PG_BIN`
+overrides), because `pg_restore` cannot read archives from a newer `pg_dump`.
+The production major-version upgrade is an owner-run procedure in
+[docs/POSTGRESQL_UPGRADE.md](docs/POSTGRESQL_UPGRADE.md); agents never run its
+Dokku commands.
 
 Production and staging database access has a stricter boundary. An agent may
 pull either database only by invoking a dedicated, repository-owned, guarded
 Rake task, and only when the user explicitly authorizes that specific pull.
 `db:pull_production` and `db:backup_production` are the only approved production
-database interfaces. A staging pull is prohibited unless an equivalent guarded
+database interfaces. `db:restore_production_backup` reads only local files but
+replaces `events_development` with production data, so it too needs the user's
+explicit authorization for each run. A staging pull is prohibited unless an equivalent guarded
 task exists in the repository. Never
 reproduce or bypass a pull task's internals: do not invoke `ssh`, `scp`, `pg_dump`,
 `psql`, Dokku commands, or a remote database connection directly, even for
@@ -462,8 +505,9 @@ Node 24 is selected by
 `.node-version` locally and `package.json` during buildpack deploys.
 
 Application log formatters and Honeybadger notice callbacks redact organizer URL
-segments and UUID-shaped credentials. Honeybadger session reporting and Insights
-are disabled. Dokku's `app.json` postdeploy task reports its injected `GIT_REV`
+segments and UUID-shaped credentials, including in breadcrumbs; `body` and `name`
+are filtered parameters. Scout trace URIs are redacted the same way and Scout's
+error service is off. Honeybadger session reporting and Insights are disabled. Dokku's `app.json` postdeploy task reports its injected `GIT_REV`
 and fails visibly on missing configuration or notification errors. See
 `docs/ORGANIZER_LOG_PRIVACY.md` for proxy rollout; application redaction alone
 does not establish production proxy/log-collector privacy.

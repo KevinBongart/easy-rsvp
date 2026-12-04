@@ -50,7 +50,7 @@ RSpec.describe 'Event links', type: :request do
 
       expect(response).to redirect_to(event_path(legacy_event))
       rsvp = legacy_event.rsvps.sole
-      expect(session[legacy_event.hashid]).to eq([ rsvp.hashid ])
+      expect(owned_rsvp_hashids).to eq([ rsvp.hashid ])
 
       follow_redirect!
       expect(Nokogiri::HTML(response.body).at_css(%(a[href="#{event_rsvp_path(legacy_event, rsvp)}"]))).to be_present
