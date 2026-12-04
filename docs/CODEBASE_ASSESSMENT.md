@@ -529,8 +529,10 @@ provided; Bon App's accepted risks do not transfer.
   dependencies mean npm/Dependabot cannot track these checked-in JS copies.
 
 - [ ] **2.3 P1 — Keep organizer credentials out of URL logs.** Application
-  logger and Honeybadger notice redaction are implemented and covered by the
-  suite. Proxy
+  logger and Honeybadger notice redaction, including breadcrumbs, are
+  implemented and covered by the suite. Event descriptions (`body`) and guest
+  names (`name`) are filtered parameters. Scout trace URIs are redacted and
+  Scout error reports are off, leaving errors to Honeybadger. Proxy
   rollout and external collector verification remain; see
   [Organizer link privacy](ORGANIZER_LOG_PRIVACY.md). Original finding:
   Routes embed the credential in the path (`config/routes.rb:4`), and Rails'
@@ -765,13 +767,24 @@ provided; Bon App's accepted risks do not transfer.
   The new `db:pull_production` has strict local-target/confirmation guards,
   validated archives, backup retention, and fake-command recovery tests. Those
   are a useful foundation. `db:backup_production` now creates and downloads a
-  timestamped archive, checks its catalog, and reads the complete archive without
-  changing either database. This does not replace a real export/restore/recovery
+  timestamped archive, checks its catalog, reads the complete archive, and keeps
+  only a GPG-encrypted copy (`BACKUP_GPG_RECIPIENT`), without changing either
+  database; `db:restore_production_backup` decrypts one into development through
+  the same guarded replace-and-rollback path. Neither schedules backups or copies
+  them off the laptop, and neither replaces a real export/restore/recovery
   drill. PostgreSQL
   client/server compatibility, and concurrent local connection handling were
   not tested in this assessment. Run such checks only against deliberately
   disposable local databases and authorized production exports. Do not weaken
   the target guards to make a local rehearsal convenient.
+  2026-11-25 progress: the 2026-09-22 production archive (dumped by
+  PostgreSQL 15.1) restored without errors into a disposable PostgreSQL 18
+  cluster, with matching row counts for all 29 tables; current migrations and
+  the full suite ran against it. Client compatibility is now handled: the
+  database tasks prefer the newest installed client tools, since `pg_restore`
+  14 cannot read an 18 archive. CI moved to PostgreSQL 18, and
+  `docs/POSTGRESQL_UPGRADE.md` is the owner's production upgrade runbook.
+  Concurrent local connection handling remains untested.
 
 - [x] **7.4 P3 — Add a focused formatting and lint baseline.** Rails Omakase,
   ERB Lint's default rules, ESLint's recommended browser rules, and Stylelint's
