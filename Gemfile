@@ -11,7 +11,7 @@ gem "bootsnap", require: false
 gem "dartsass-rails", "~> 0.5.1"
 gem "hashid-rails"
 gem "honeybadger", "~> 6.10"
-gem "icalendar", "~> 2.13"
+gem "icalendar", "~> 2.14"
 gem "jsbundling-rails"
 gem "kaminari"
 gem "pg"
@@ -19,6 +19,9 @@ gem "propshaft"
 gem "puma"
 gem "scout_apm"
 gem "simple_form"
+# Pinned exactly: event links are recomputed from this version's encoding
+# (see Event::LINK_IDS), so an upgrade must pass its golden-link spec.
+gem "sqids", "0.2.2"
 gem "stimulus-rails"
 gem "turbo-rails"
 
