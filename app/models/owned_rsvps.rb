@@ -4,8 +4,8 @@
 module OwnedRsvps
   SESSION_KEY = "owned_rsvp_hashids".freeze
   # With 100 hashids plus ManagedEvents' 20, the session id, the CSRF token and
-  # a flash message, the worst case measures about 2.75 KB with today's
-  # 7-character production hashids and 3 KB with 8-character ones (ids around
+  # a flash message, the worst case measures about 2.9 KB with today's
+  # 7-character production hashids and 3.1 KB with 8-character ones (ids around
   # 10 million; see spec/requests/rsvp_session_size_spec.rb).
   LIMIT = 100
 

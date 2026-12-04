@@ -68,10 +68,18 @@ RSpec.describe 'RSVP ownership in the session cookie', type: :request do
 
       expect(owned_rsvp_hashids).to all(have_attributes(size: 8))
 
-      # The last response also carries the flash and the CSRF token.
+      # The last response also carries the flash and, as in production, the
+      # CSRF token stored when the RSVP form was rendered.
+      forgery_protection = ActionController::Base.allow_forgery_protection
+      ActionController::Base.allow_forgery_protection = true
       get event_path(Event.last)
-      rsvp_to(Event.last, name: 'One more guest')
+      token = response.body[/name="authenticity_token" value="([^"]+)"/, 1]
+      post event_rsvps_path(Event.last), params: { authenticity_token: token, rsvp: { name: 'One more guest' }, commit: 'Yes' }
+      expect(response).to redirect_to(Event.last)
+      expect(session[:_csrf_token]).to be_present
       expect(session_cookie_size).to be < 3_500
+    ensure
+      ActionController::Base.allow_forgery_protection = forgery_protection
     end
   end
 end
