@@ -17,6 +17,11 @@ RSpec.describe ProductionDatabasePull::CommandRunner do
     expect { runner.run!(RbConfig.ruby, '-e', 'warn "synthetic failure"; exit 7') }.to raise_error(ProductionDatabasePull::CommandError, /synthetic failure/)
   end
 
+  it 'reports a missing executable as an error that best-effort commands do not swallow' do
+    expect { runner.run('definitely-not-an-installed-command') }
+      .to raise_error(ProductionDatabasePull::Error, /Could not find definitely-not-an-installed-command/)
+  end
+
   it 'returns false for a failed best-effort cleanup command' do
     expect(runner.run(RbConfig.ruby, '-e', 'exit 7')).to be(false)
   end
