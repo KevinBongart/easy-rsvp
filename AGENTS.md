@@ -39,7 +39,12 @@ model when applying the playbook's authentication and ownership guidance.
   every public, RSVP, organizer, and admin lookup. `ManagedEvents`,
   `OwnedRsvps` (RSVP hashids, and its fold of per-event legacy session keys),
   and calendar UIDs still use hashids, which never appear in a new event link;
-  removing hashid-rails is a follow-up.
+  removing hashid-rails is a follow-up. Link ids are recomputed on every
+  request, so `sqids` is pinned exactly and `spec/models/event_spec.rb` holds
+  known encodings; an upgrade that changes them would break every shared link.
+  This change only rolls forward: the migration's `down` raises, and the
+  release before it cannot resolve link ids, so rolling the code back would
+  lock organizers of newer events out of their pages. Fix forward instead.
 - Organizer URLs additionally carry `Event#admin_token`, generated as a UUID.
   Organizer actions must match both the event and its token.
 - Public RSVP deletion checks `OwnedRsvps`: the 100 most recent RSVP hashids

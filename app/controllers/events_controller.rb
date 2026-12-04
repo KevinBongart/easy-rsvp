@@ -2,7 +2,7 @@ class EventsController < ApplicationController
   include RateLimitedPerClient
 
   CREATION_LIMITED_MESSAGE = "To prevent abuse on Easy RSVP, we're limiting how many events you can create in a short window. Please try again later.".freeze
-  VIEWS_LIMITED_MESSAGE = "To prevent abuse on Easy RSVP, we're limiting how many event pages you can open in a short window. Please try again later.".freeze
+  LIMITED_MESSAGE = "To prevent abuse on Easy RSVP, we're limiting how many event pages you can open in a short window. Please try again later.".freeze
   # Page views and calendar downloads per client, across all events, to slow
   # anyone trying the guessable hashids older events still answer to. A
   # guest opens the page before responding and again after, so a room
@@ -67,11 +67,6 @@ class EventsController < ApplicationController
     # An older event's hashid link moves to its current link. Removed
     # events answer 410 directly, so indexed spam is not redirected first.
     redirect_to({ id: @event }, status: :moved_permanently) if link_id != @event.link_id
-  end
-
-  def render_rate_limited
-    render "application/rate_limited", locals: { message: VIEWS_LIMITED_MESSAGE }, status: :too_many_requests,
-      formats: :html, content_type: "text/html"
   end
 
   def set_placeholders

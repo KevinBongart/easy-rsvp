@@ -19,7 +19,9 @@ gem "propshaft"
 gem "puma"
 gem "scout_apm"
 gem "simple_form"
-gem "sqids", "~> 0.2.2"
+# Pinned exactly: event links are recomputed from this version's encoding
+# (see Event::LINK_IDS), so an upgrade must pass its golden-link spec.
+gem "sqids", "0.2.2"
 gem "stimulus-rails"
 gem "turbo-rails"
 

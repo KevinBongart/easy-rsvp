@@ -32,7 +32,9 @@ class Event < ApplicationRecord
   # Public links name an event by its link id: its random public_number,
   # encoded with Sqids into mixed-case letters and digits, usually 9
   # characters and never fewer than 8. A link id never contains the hyphen
-  # that starts the title slug.
+  # that starts the title slug. Link ids are never stored, so a sqids version
+  # that encoded differently would break every link already shared: the gem
+  # is pinned, and event_spec.rb holds known encodings.
   LINK_IDS = Sqids.new(min_length: 8)
   # The database draws 48 random bits for each public number. With 18,000
   # events, a new one draws a taken number about once in 15 billion: its

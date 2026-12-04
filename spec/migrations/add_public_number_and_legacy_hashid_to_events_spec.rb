@@ -7,7 +7,8 @@ RSpec.describe AddPublicNumberAndLegacyHashidToEvents do
   # Runs on the schema before this migration, in the example's transaction.
   before do
     stub_const("#{described_class}::BATCH_SIZE", 2)
-    migrate(:down)
+    connection.remove_column :events, :legacy_hashid
+    connection.remove_column :events, :public_number
   end
 
   def migrate(direction)
@@ -57,13 +58,10 @@ RSpec.describe AddPublicNumberAndLegacyHashidToEvents do
     }.to raise_error(ActiveRecord::RecordNotUnique)
   end
 
-  it 'rolls back to the previous columns' do
-    insert_event('Party')
+  it 'refuses to roll back, which would break every link shared since' do
     migrate(:up)
-    migrate(:down)
 
-    expect(connection.column_exists?(:events, :public_number)).to be(false)
-    expect(connection.column_exists?(:events, :legacy_hashid)).to be(false)
-    expect(connection.select_value('SELECT count(*) FROM events')).to eq(1)
+    expect { migrate(:down) }.to raise_error(ActiveRecord::IrreversibleMigration)
+    expect(connection.column_exists?(:events, :public_number)).to be(true)
   end
 end

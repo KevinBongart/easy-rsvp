@@ -228,6 +228,11 @@ RSpec.describe Event, type: :model do
     expect(Event.find_by_link_id!(event.link_id)).to eq(event)
   end
 
+  it 'keeps encoding public numbers exactly as the links already shared do' do
+    expect({ 0 => 'bMZn4Y5F', 1 => 'UkLWZg9D', 123_456_789 => 'rDOOFWCl', 2**47 => 'VGpfQ57ky', 2**48 - 1 => 'ARSlJ2zOio' })
+      .to eq([ 0, 1, 123_456_789, 2**47, 2**48 - 1 ].index_with { |public_number| Event::LINK_IDS.encode([ public_number ]) })
+  end
+
   it 'gives consecutive events unrelated link ids that their ids do not reveal' do
     first, second = create_list(:event, 2)
 

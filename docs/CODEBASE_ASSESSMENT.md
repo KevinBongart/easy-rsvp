@@ -582,7 +582,8 @@ provided; Bon App's accepted risks do not transfer.
   accountless. No password-policy or token-entropy redesign is justified merely
   by copying Bon App's review categories.
 
-- [x] **2.6 P1 — Make public event links unguessable.** Done 2026-11-25.
+- [ ] **2.6 P1 — Make public event links unguessable.** New events done
+  2026-11-25; events created before then remain enumerable.
   Public links were hashids of the sequential id salted only with the table
   name, so anyone could compute every event's URL and read its guest list
   (about 10,700 published events on the 2026-11-20 copy). Events now have a
@@ -597,6 +598,10 @@ provided; Bon App's accepted risks do not transfer.
   they never appear in a link and grant nothing on their own. RSVP hashids
   appear only in a guest's own deletion links and on organizer pages, and
   deletion also needs the guest's session, so they were left unchanged.
+  Remaining: stop serving legacy hashids, at least for events whose date is
+  long past (a 90-day cutoff would close about 80% of them), or once they are
+  archived. Until then, one IPv4 address can try every legacy hashid in about
+  five hours.
 
 ## Phase 3 — Documentation and operational clarity
 

@@ -538,7 +538,7 @@ DEPENDENCIES
   simple_form
   spring
   spring-watcher-listen
-  sqids (~> 0.2.2)
+  sqids (= 0.2.2)
   stimulus-rails
   turbo-rails
   web-console

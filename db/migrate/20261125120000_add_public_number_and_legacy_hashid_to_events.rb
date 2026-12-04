@@ -15,6 +15,10 @@
 # it stops serving: their creators received hashid links too, and
 # Event.find_by_link_id! stores the hashid the first time one is followed.
 # Event writes nil for the events it creates, which have no legacy link.
+#
+# There is no rollback: dropping public_number would 404 every link id handed
+# out since, including organizer links, and running up again would draw new
+# numbers. Fix forward instead.
 class AddPublicNumberAndLegacyHashidToEvents < ActiveRecord::Migration[8.1]
   # hashid-rails' settings for Event: the table name as salt, at least 6
   # characters, the default alphabet, and each id signed with 42.
@@ -42,7 +46,6 @@ class AddPublicNumberAndLegacyHashidToEvents < ActiveRecord::Migration[8.1]
   end
 
   def down
-    remove_column :events, :legacy_hashid
-    remove_column :events, :public_number
+    raise ActiveRecord::IrreversibleMigration, "Dropping public_number would break every event link shared since"
   end
 end

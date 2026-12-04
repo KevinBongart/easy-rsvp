@@ -129,7 +129,7 @@ RSpec.describe 'Event links', type: :request do
 
       get event_path(new_event), env: { 'REMOTE_ADDR' => ip }
       expect(response).to have_http_status(:too_many_requests)
-      expect(Nokogiri::HTML(response.body).at_css('main p').text).to eq(EventsController::VIEWS_LIMITED_MESSAGE)
+      expect(Nokogiri::HTML(response.body).at_css('main p').text).to eq(EventsController::LIMITED_MESSAGE)
 
       get event_path(new_event), env: { 'REMOTE_ADDR' => '198.51.100.20' }
       expect(response).to have_http_status(:ok)
