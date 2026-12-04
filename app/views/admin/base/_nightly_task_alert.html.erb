@@ -1,0 +1,16 @@
+<%# Cron output goes to Dokku's logs, which nobody reads: this alert and one
+    Honeybadger notice per incident are how a broken nightly task gets seen. %>
+<% tasks.select(&:alert?).each do |task| %>
+  <div class="alert alert-danger" role="alert" id="nightly-task-alert-<%= task.name.parameterize %>">
+    <h2 class="h4 alert-heading"><code class="text-reset"><%= task.name %></code> <%= task.failing? ? "#{task.last_run.outcome} on its last run" : "is overdue" %></h2>
+    <p class="mb-0">
+      <% if task.failing? %>
+        The run that started <%= admin_time_with_age(task.last_run.started_at) %> <%= task.last_run.stopped? ? "was stopped by its safety check" : "failed" %><% if task.last_run.error %>: <code class="text-reset"><%= task.last_run.error %></code>.<% else %>: <%= maintenance_run_summary(task.last_run) %><% end %>
+      <% else %>
+        No run has succeeded for more than <%= distance_of_time_in_words(NightlyTask::OVERDUE_AFTER) %>: check that its cron entry is still scheduled (<code class="text-reset">dokku cron:list easy-rsvp</code>).
+      <% end %>
+      Last success: <%= task.last_success ? admin_time_with_age(task.last_success.started_at) : "never" %>.
+      <% unless controller_name == "maintenance" %><%= link_to "See the Maintenance page", admin_maintenance_path, class: "alert-link" %>.<% end %>
+    </p>
+  </div>
+<% end %>

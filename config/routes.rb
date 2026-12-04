@@ -32,6 +32,7 @@ Rails.application.routes.draw do
       end
       delete :close_session, on: :collection
     end
+    resource :maintenance, only: :show, controller: :maintenance
   end
 
   root to: "events#new"

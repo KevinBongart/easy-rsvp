@@ -205,11 +205,12 @@ RSpec.describe 'Site administrator dashboard', type: :request do
     failing_review_metrics = measure_request { get admin_events_path, headers: dashboard_headers }
 
     expect(larger_database_metrics.queries).to eq(first_page_metrics.queries), scale_summary
-    # Includes one grouped query for the monthly spam chart and one reading
-    # Jev's status, which adds a count of unreviewed events while Jev fails.
-    expect(larger_database_metrics.queries).to be <= 8, scale_summary
+    # Includes one grouped query for the monthly spam chart, one reading
+    # Jev's status, which adds a count of unreviewed events while Jev fails,
+    # and two reading the nightly tasks' last runs for their alert.
+    expect(larger_database_metrics.queries).to be <= 10, scale_summary
     expect(failing_review_metrics.queries).to eq(larger_database_metrics.queries + 1)
-    expect(attachment_filtered_metrics.queries).to be <= 8, filter_summary
+    expect(attachment_filtered_metrics.queries).to be <= 10, filter_summary
     expect(larger_database_metrics.duration).to be < DASHBOARD_REQUEST_BUDGET_MS, scale_summary
     expect(larger_database_metrics.db_runtime).to be < DASHBOARD_DATABASE_BUDGET_MS, scale_summary
     expect(larger_database_metrics.sql_runtime).to be < DASHBOARD_DATABASE_BUDGET_MS, scale_summary

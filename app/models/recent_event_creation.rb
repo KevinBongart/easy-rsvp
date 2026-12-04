@@ -72,6 +72,15 @@ class RecentEventCreation < ApplicationRecord
   end
   private_class_method :limited?
 
+  # How many clients limited? refuses right now, for the admin Maintenance
+  # page: the same two rules, over every client.
+  def self.limited_client_count
+    recent = where(created_at: SPAM_BLOCK.ago..)
+    spam = recent.where.not(spam_at: nil).distinct.pluck(:client_digest)
+    busy = recent.where(created_at: WINDOW.ago..).group(:client_digest).having("COUNT(*) >= ?", LIMIT).pluck(:client_digest)
+    (spam | busy).size
+  end
+
   def self.client_key(remote_ip)
     address = IPAddr.new(remote_ip.to_s)
     address = address.mask(64) if address.ipv6? && !address.ipv4_mapped?

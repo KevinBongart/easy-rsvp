@@ -1,7 +1,10 @@
 <% content_for :title, "Events admin · Easy RSVP" %>
 
+<%= render "tabs" %>
+
 <h1>Events admin</h1>
 
+<%= render "nightly_task_alert", tasks: @nightly_tasks %>
 <%= render "spam_review_alert", status: @spam_review_status %>
 
 <div class="admin-statistics mb-3">

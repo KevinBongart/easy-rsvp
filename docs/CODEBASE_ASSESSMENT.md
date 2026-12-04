@@ -818,6 +818,20 @@ provided; Bon App's accepted risks do not transfer.
   Keep the real Trix drop/upload, Turbo, Bootstrap, and accessibility coverage;
   do not replace the browser interactions with stubs to make local runs finish.
 
+- [x] **7.6 P2 — Make nightly tasks visible without reading logs.** Added
+  2026-12-04. The owner reads Honeybadger email and the admin pages, not
+  Dokku's cron output. `MaintenanceRun` records every `images:purge` run
+  (outcome, counts, what is still due, a class-only error) for a year; the
+  admin Maintenance tab lists them with pending work, Jev and spam activity,
+  creation limits, and platform versions; both admin pages show a red alert
+  when the last run failed or stopped or no run succeeded for 50 hours, and
+  Honeybadger hears once per incident. Optional Honeybadger check-ins cover
+  the app being down. The archiving task of #1043 plugs into the same log
+  (`NightlyTask::DESCRIPTIONS`, `MaintenanceRun.record`, its
+  `MaintenanceRun::SafetyStop`). Remaining limit: a task that has never run
+  is not reported overdue, so check the tab the morning after deploying a
+  new cron entry.
+
 ## Verified healthy and accepted decisions
 
 - **Scoped organizer access:** wrong organizer tokens return 404 without mutation;

@@ -51,12 +51,7 @@ class Event::SpamImages
   # another description, is detached and kept.
   def purge_expired(batch_size: 100)
     cleanup.read_descriptions
-    rich_texts = ActionText::RichText.where(record_type: "Event", name: "body", record_id: expired_events.select(:id))
-    attachments = ActiveStorage::Attachment
-      .where(record_type: "ActionText::RichText", name: "embeds", record_id: rich_texts.select(:id))
-      .includes(:blob, :record)
-
-    attachments.find_each(batch_size:) do |attachment|
+    embeds_of(expired_events).includes(:blob, :record).find_each(batch_size:) do |attachment|
       break if cleanup.limit_reached?
 
       cleanup.delete(attachment.blob) do
@@ -71,9 +66,27 @@ class Event::SpamImages
     end
   end
 
+  # What #purge_expired would delete without its limit, by reason
+  # (ImageCleanup#due): blobs embedded in expired spam and attached to nothing
+  # else, which no other description references.
+  def due
+    cleanup.read_descriptions
+    attached_elsewhere = ActiveStorage::Attachment.where.not(id: embeds_of(expired_events).select(:id)).select(:blob_id)
+    %w[operator automatic].to_h do |spam_source|
+      blobs = ActiveStorage::Blob.where(id: embeds_of(expired_events.where(spam_source:)).select(:blob_id))
+        .where.not(id: attached_elsewhere)
+      [ "#{spam_source}_spam", blobs.reject { cleanup.references.include?(it) } ]
+    end
+  end
+
   private
 
   attr_reader :cleanup
 
   def expired_events = Event.spam_images_expired(cleanup.now)
+
+  def embeds_of(events)
+    rich_texts = ActionText::RichText.where(record_type: "Event", name: "body", record_id: events.select(:id))
+    ActiveStorage::Attachment.where(record_type: "ActionText::RichText", name: "embeds", record_id: rich_texts.select(:id))
+  end
 end
