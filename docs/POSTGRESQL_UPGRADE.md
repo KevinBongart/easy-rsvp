@@ -19,6 +19,13 @@ owner runs these commands; agents must not (see AGENTS.md).
 Plan for 10 to 15 minutes of downtime. The app is stopped while the data is
 copied, so no write is lost.
 
+`dokku ps:stop` does not stop the app's cron tasks, which run in one-off
+containers (`dokku cron:list easy-rsvp` shows them and their schedules, such as
+`images:purge` at 04:17 server time). A task that runs during the window can
+write to the old database after the export, or delete stored files whose rows
+the new database keeps. Run the upgrade well away from those times, for example
+not between 03:30 and 04:45 server time (`date` on the host).
+
 ## 1. Check the server
 
 On the Dokku host (`ssh $DOKKU_HOST`), with `SERVICE` set to the value of
@@ -55,14 +62,14 @@ On your Mac, from the repository:
 bin/rails db:backup_production
 ```
 
-Before going further, restore that archive (decrypted first, if encrypted) into
-a throwaway local database, then delete the database:
+Before going further, prove that archive restores. This replaces your local
+`events_development` with it (keeping a backup of the previous development data),
+decrypts into an owner-only temporary directory that is removed afterwards, and
+picks the newest archive in `db/backups/`:
 
 ```sh
-createdb easy_rsvp_restore_check
-pg_restore --no-owner --no-acl --dbname=easy_rsvp_restore_check db/backups/<archive>.pgdump
-psql -d easy_rsvp_restore_check -c "select count(*) from events"
-dropdb easy_rsvp_restore_check
+bin/rails db:restore_production_backup
+bin/rails runner 'p Event.count, Rsvp.count'
 ```
 
 Install PostgreSQL 18 client tools now if you do not have them
@@ -71,6 +78,9 @@ be read by `pg_restore` 18 or newer. `db:backup_production` and
 `db:pull_production` pick the newest installed version automatically.
 
 ## 3. Record row counts
+
+This is a rough baseline while the app is still live. Option A takes the exact
+counts again after the app is stopped.
 
 ```sh
 dokku postgres:connect "$SERVICE"
@@ -99,9 +109,10 @@ NEW="$SERVICE-18"
 dokku postgres:create "$NEW" --image-version 18.7
 
 dokku ps:stop easy-rsvp                       # downtime starts
+dokku postgres:connect "$SERVICE"             # run the step 3 query again; keep it
 (umask 077 && dokku postgres:export "$SERVICE" > "/tmp/$SERVICE-pre-18.dump")
 dokku postgres:import "$NEW" < "/tmp/$SERVICE-pre-18.dump"
-dokku postgres:connect "$NEW"                 # run the step 3 query; counts must match
+dokku postgres:connect "$NEW"                 # run the step 3 query; counts must match the line above
 
 dokku postgres:unlink "$SERVICE" easy-rsvp --no-restart
 dokku postgres:link "$NEW" easy-rsvp --no-restart
@@ -140,8 +151,9 @@ Caveats:
 
 - `curl -fsS https://<your domain>/up` returns 200.
 - The home page, an existing public event page and its organizer page load.
-- The step 3 query on the new database returns the same numbers, and
-  `select version();` reports 18.7.
+- The step 3 query on the new database returns the numbers taken once the app
+  was stopped (option A) or in step 3 (option B, where the app was live, so
+  allow for writes since), and `select version();` reports 18.7.
 - `dokku logs easy-rsvp --tail` and Honeybadger show no database errors for
   15 minutes.
 - On your Mac, after updating `DOKKU_PG_SERVICE` (step 6),
@@ -164,9 +176,10 @@ dokku postgres:link "$SERVICE" easy-rsvp --no-restart
 dokku ps:start easy-rsvp
 ```
 
-Events and RSVPs written to the new database after the switch are lost on
-rollback: a PostgreSQL 18 dump cannot be restored into 15. Decide within the
-maintenance window if you can.
+Events and RSVPs written to the new database after the switch are not on the old
+one. `dokku postgres:import` into the version 15 service cannot read a version 18
+dump, so they would have to be copied back by hand, which is not practical.
+Decide within the maintenance window if you can.
 
 Once production has run cleanly for a week:
 
