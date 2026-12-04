@@ -274,14 +274,16 @@ asset-compilation, and RSpec checks.
   Both admin pages render `admin/base/_nightly_task_alert` and the Jev alert.
 - Maintenance page (`Admin::MaintenanceController`, `Admin::MaintenanceReport`):
   recent runs (30 days, dry runs badged), images still due by reason as
-  counted by the last `images:purge` run (`ImageCleanup#due`, the same
+  counted by the newest `images:purge` run with counts, dry runs included (a
+  dry run deletes nothing, so it counts everything due; `ImageCleanup#due`, the same
   queries and description references as the purge; computing it live means
   reading every description), stored files (resized copies included, unlike
   the due counts), Jev status and 7-day activity,
   spam by source over 24 hours and 7 days, clients `RecentEventCreation`
   refuses now, `legacy_event_body_conflicts` awaiting review, release
   (`GIT_REV`), Ruby/Rails/PostgreSQL versions (warning below 18 or past end of
-  life), database size and largest tables, and a backup reminder. Aggregates
+  life), and database size and largest tables (row estimates from
+  `pg_class.reltuples`, "–" before the first analyze). Aggregates
   only; about 15 queries, constant in data size (budgeted in
   `spec/requests/admin/maintenance_spec.rb`); 12 aggregate queries took 32 ms
   on the 2026-11 development copy.

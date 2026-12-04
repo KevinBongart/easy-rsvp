@@ -21,7 +21,7 @@
           <% if task.last_run %>
             <%= maintenance_run_outcome(task.last_run) %> <%= admin_time_with_age(task.last_run.started_at) %>
           <% elsif (dry_run = @report.latest_dry_run(task.name)) %>
-            no real run yet, only a dry run <%= admin_time_with_age(dry_run.started_at) %>; the first real run comes with the next nightly cron
+            no real run yet, only a dry run: <%= maintenance_run_outcome(dry_run) %> <%= admin_time_with_age(dry_run.started_at) %>; the first real run comes with the next nightly cron
           <% else %>
             none recorded yet; the first run comes with the next nightly cron
           <% end %>
@@ -31,7 +31,7 @@
       <% if runs.any? %>
         <%# A list rather than a table: the summaries are sentences, which a
             table column squeezes to a few words a line on a phone. %>
-        <ol class="list-unstyled border-top" aria-label="Runs of <%= task.name %> in the last <%= Admin::MaintenanceReport::RECENT_RUNS.inspect %>, newest first">
+        <ol class="list-unstyled border-top" role="list" aria-label="Runs of <%= task.name %> in the last <%= Admin::MaintenanceReport::RECENT_RUNS.inspect %>, newest first">
           <% runs.each do |run| %>
             <li class="maintenance-run border-bottom py-2">
               <div class="d-flex flex-wrap align-items-center column-gap-2 small">
@@ -40,6 +40,7 @@
                   <%= maintenance_run_outcome(run) %>
                   <% if run.dry_run? %><span class="badge text-bg-secondary">dry run</span><% end %>
                 </span>
+                <span class="visually-hidden">took</span>
                 <span class="run-duration text-nowrap text-muted"><%= maintenance_duration(run) %></span>
               </div>
               <div class="run-summary small"><%= maintenance_run_summary(run) %></div>

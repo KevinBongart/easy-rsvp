@@ -34,8 +34,8 @@ module Admin
     # counts what it left, a dry run everything due, since it deletes nothing.
     def counted_image_purge
       real = nightly_tasks.find { it.name == "images:purge" }&.last_counted_run
-      dry = latest_dry_run("images:purge")
-      [ real, dry&.counts.present? ? dry : nil ].compact.max_by(&:started_at)
+      dry = recent_runs.fetch("images:purge", []).find { it.dry_run? && it.counts.present? }
+      [ real, dry ].compact.max_by(&:started_at)
     end
 
     # Shown while a task has no real run yet, so a dry run run by hand is not

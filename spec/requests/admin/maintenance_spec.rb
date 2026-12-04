@@ -54,10 +54,21 @@ RSpec.describe 'Admin maintenance page', type: :request do
     get admin_maintenance_path, headers: dashboard_headers
 
     task = page_html.at_css('#nightly-task-images-purge').text.squish
-    expect(task).to include('Last success: never', "Last run: no real run yet, only a dry run #{admin_time(2.hours.ago)}")
+    expect(task).to include('Last success: never', "Last run: no real run yet, only a dry run: Succeeded #{admin_time(2.hours.ago)}")
     pending = page_html.at_css('section[aria-labelledby="pending-work-heading"]').text.squish
     expect(pending).to include('Counted by the dry run of', '120 images (4.77 MB) still due, about 3 nights at 50 a night.')
     expect(page_html.css('.alert-danger')).to be_empty
+  end
+
+  it 'skips a newer dry run that never finished when counting what is due' do
+    freeze_time
+    run(:succeeded, at: 3.hours.ago, dry_run: true, counts: purge_counts(due: { 'unattached_upload' => [ 70, 1_000 ] }))
+    run(nil, at: 1.hour.ago, dry_run: true)
+
+    get admin_maintenance_path, headers: dashboard_headers
+
+    pending = page_html.at_css('section[aria-labelledby="pending-work-heading"]').text.squish
+    expect(pending).to include('Counted by the dry run of', '70 images')
   end
 
   it 'prefers a newer dry run count over an older real run count' do
