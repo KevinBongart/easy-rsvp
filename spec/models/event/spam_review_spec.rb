@@ -76,6 +76,17 @@ RSpec.describe Event::SpamReview do
     expect(sent_body.dig('questions', 'advertising', 'instructions')).to eq(described_class::QUESTION)
   end
 
+  it 'never sends archived events as examples' do
+    stub_jev
+    past = { date: 13.months.ago.to_date, created_at: 14.months.ago }
+    create(:event, title: 'Moving sale', spam_source: 'cleared', spam_decided_at: 1.hour.ago, **past).archive!
+    create(:event, :spam, title: 'Peptides coupon code', spam_decided_at: 1.hour.ago, **past).archive!
+
+    described_class.new(create(:event)).score
+
+    expect(sent_body.dig('questions', 'advertising', 'instructions')).to eq(described_class::QUESTION)
+  end
+
   it 'shows Jev where links point when their text hides it' do
     stub_jev
     event = create(:event, body: '<div>Details <a href="https://casino.example/win">here</a></div>')

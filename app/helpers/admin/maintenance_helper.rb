@@ -21,9 +21,25 @@ module Admin::MaintenanceHelper
     return run.error.to_s unless run.finished? && run.counts.present?
 
     case run.task
+    when "events:archive" then event_archival_summary(run.counts, dry_run: run.dry_run?)
     when "images:purge" then image_purge_summary(run.counts, dry_run: run.dry_run?)
     else run.counts.map { |name, value| "#{name.humanize(capitalize: false)}: #{value}" }.join(", ")
     end
+  end
+
+  # Example: "Archived 500 of 4,813 due events (4,102 RSVPs). 1 event failed
+  # and is retried next night."
+  def event_archival_summary(counts, dry_run: false)
+    archived, due = counts.values_at("archived_events", "due_events")
+    sentences = [ archived.zero? ? "Nothing to archive." : "#{dry_run ? 'Would archive' : 'Archived'} #{number_with_delimiter(archived)} " \
+      "of #{pluralize(number_with_delimiter(due), 'due event')} (#{pluralize(number_with_delimiter(counts['archived_rsvps']), 'RSVP')})." ]
+    if counts["skipped_events"].to_i.positive?
+      sentences << "Skipped #{pluralize(counts['skipped_events'], 'event')} no longer due."
+    end
+    if counts["failed_events"].positive?
+      sentences << "#{pluralize(counts['failed_events'], 'event')} failed and #{counts['failed_events'] == 1 ? 'is' : 'are'} retried next night."
+    end
+    sentences.join(" ")
   end
 
   # Example: "Deleted 50 images (12.3 MB): 41 unattached uploads, 9

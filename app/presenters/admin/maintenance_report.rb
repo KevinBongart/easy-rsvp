@@ -42,16 +42,30 @@ module Admin
     # mistaken for nothing having happened.
     def latest_dry_run(task) = recent_runs.fetch(task, []).find(&:dry_run?)
 
+    # Counted live: an indexed query, unlike the images due.
+    def events_due_for_archiving = Event.due_for_archiving(@now).count
+
+    def archived_event_count = Event.where.not(archived_at: nil).count
+
     # Every stored file, resized copies included, unlike the counts of images
     # due (ImageCleanup#due).
     def stored_file_count = ActiveStorage::Blob.count
 
     def stored_file_bytes = ActiveStorage::Blob.sum(:byte_size)
 
-    # Events created in the window, by spam_source: nil (legitimate or not yet
-    # reviewed), "cleared", "automatic", "operator".
-    def events_created_by_spam_source(window)
-      Event.where(created_at: (@now - window)..).group(:spam_source).count
+    # Columns of the "Events created" table, shortest first.
+    SPAM_WINDOWS = { "Last 24 hours" => 1.day, "Last 7 days" => 7.days, "Last 30 days" => 30.days,
+                     "Last 12 months" => 12.months }.freeze
+
+    # Events created in each of SPAM_WINDOWS, by spam_source: nil (legitimate
+    # or not yet reviewed), "cleared", "automatic", "operator". One query:
+    # { "Last 24 hours" => { nil => 3, "automatic" => 1 }, ... }
+    def events_created_by_spam_source
+      counts = SPAM_WINDOWS.values.map do |window|
+        Arel.sql(Event.sanitize_sql_array([ "COUNT(*) FILTER (WHERE events.created_at >= ?)", @now - window ]))
+      end
+      rows = Event.where(created_at: (@now - SPAM_WINDOWS.values.max)..).group(:spam_source).pluck(:spam_source, *counts)
+      SPAM_WINDOWS.keys.each_with_index.to_h { |label, index| [ label, rows.to_h { [ it.first, it[index + 1] ] } ] }
     end
 
     def jev_scored_count(window) = recent_events(window).where.not(spam_score: nil).count

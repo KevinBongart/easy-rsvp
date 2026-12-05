@@ -7,7 +7,7 @@ RSpec.describe NightlyTask do
     MaintenanceRun.create!(task: 'images:purge', dry_run:, started_at: at, finished_at: (at + 1.minute if outcome), outcome:)
   end
 
-  def images_purge = described_class.all.sole
+  def images_purge = described_class.all.find { it.name == 'images:purge' }
 
   it 'is healthy while its last run succeeded within two nights' do
     run(:failed, at: 3.days.ago)

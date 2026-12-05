@@ -59,6 +59,7 @@ class EventsController < ApplicationController
   def set_event
     link_id = event_link_id_from_param(params[:id])
     @event = Event.find_by_link_id!(link_id)
+    return render_archived_event if @event.archived?
     unless admin_preview?
       return render_removed_event if removed_for_this_browser?(@event)
       return redirect_to root_path, alert: "This event is no longer viewable." unless @event.published?

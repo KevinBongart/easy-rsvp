@@ -6,6 +6,9 @@ Rails.application.routes.draw do
     constraints: { format: :json }
   post "/rails/active_storage/direct_uploads" => "rich_text_direct_uploads#create", as: :rich_text_direct_uploads
 
+  # Before the events, whose public links take the whole path.
+  get "admin", to: redirect("/admin/events", status: 302)
+
   resources :events, path: "/", only: [ :new, :create, :show ] do
     get :calendar,
       on: :member,

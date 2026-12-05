@@ -9,6 +9,12 @@ RSpec.describe 'Site administrator dashboard', type: :request do
     expect(response).to have_http_status(:unauthorized)
   end
 
+  it 'sends /admin to the events page' do
+    get '/admin'
+    expect(response).to redirect_to(admin_events_path)
+    expect(response).to have_http_status(:found)
+  end
+
   it 'rejects an incorrect password' do
     get admin_events_path, headers: { 'HTTP_AUTHORIZATION' => ActionController::HttpAuthentication::Basic.encode_credentials('spec-admin', 'wrong') }
     expect(response).to have_http_status(:unauthorized)

@@ -2,7 +2,12 @@ class OrganizerRsvpsController < OrganizerController
   before_action :set_rsvp
 
   def update
-    if @rsvp.update(rsvp_params)
+    # Under the lock Event#archive! holds, so a renamed guest cannot come
+    # back after archiving.
+    updated = @event.with_lock { !@event.archived? && @rsvp.update(rsvp_params) }
+    return render_archived_event if @event.archived?
+
+    if updated
       redirect_to event_admin_path(@event, @event.admin_token), notice: "The RSVP was updated."
     else
       redirect_to event_admin_path(@event, @event.admin_token), alert: "The RSVP could not be updated: #{@rsvp.errors.full_messages.join(', ')}"
