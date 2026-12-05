@@ -27,6 +27,14 @@ RSpec.describe "Accessibility", type: :system, js: true do
     expect_page_to_be_accessible
   end
 
+  it "has no automated violations on the maintenance page, with a failed run alert" do
+    MaintenanceRun.create!(task: "images:purge", started_at: 1.day.ago, finished_at: 1.day.ago, outcome: :failed, error: "SocketError")
+    visit "http://spec-admin:spec-password@#{Capybara.current_session.server.host}:#{Capybara.current_session.server.port}/admin/maintenance"
+
+    expect(page).to have_css("#nightly-task-alert-images-purge")
+    expect_page_to_be_accessible
+  end
+
   it "wraps a long title and organizer URLs at Firefox's narrow viewport" do
     event = create(:event, title: "AnUnusuallyLongEventName" * 8) # 192 characters, near the 200 limit
     page.current_window.resize_to(500, 844)

@@ -10,7 +10,7 @@ RSpec.describe ImageCleanup do
   def spam_event_with(blob)
     create(:event, title: 'Private party at 12 Example Street').tap do |event|
       event.update!(body: %(<action-text-attachment sgid="#{blob.attachable_sgid}"></action-text-attachment>))
-      event.update_columns(spam_at: 31.days.ago, spam_source: 'operator', spam_decided_at: 31.days.ago)
+      event.update_columns(spam_at: 31.days.ago, spam_source: :operator, spam_decided_at: 31.days.ago)
     end
   end
 
@@ -117,9 +117,72 @@ RSpec.describe ImageCleanup do
     expect(log.string).to be_empty
   end
 
+  describe '#due' do
+    def embed(*blobs) = blobs.map { %(<action-text-attachment sgid="#{it.attachable_sgid}"></action-text-attachment>) }.join
+
+    def expired_spam(*blobs, source:)
+      create(:event).tap do |event|
+        event.update!(body: embed(*blobs))
+        event.update_columns(spam_at: 31.days.ago, spam_source: source, spam_decided_at: 31.days.ago, updated_at: 31.days.ago)
+      end
+    end
+
+    # Every kind of image the purge deletes or keeps.
+    def stored_images
+      operator, shared_spam, automatic = upload('o' * 3), upload('s' * 5), upload('a' * 7)
+      used_by_spam_and_event, unattached, legacy, linked_legacy = upload('u' * 11), upload('x' * 13), upload('l' * 17), upload('k' * 19)
+      expired_spam(operator, shared_spam, source: :operator)
+      expired_spam(shared_spam, source: :operator)
+      expired_spam(automatic, used_by_spam_and_event, source: :automatic)
+      create(:event).update!(body: embed(used_by_spam_and_event) + %(<img src="/rails/active_storage/blobs/redirect/#{linked_legacy.signed_id}/photo.png">))
+      [ legacy, linked_legacy ].each { |blob| ImageUpload.new.tap { it.image.attach(blob) }.save! }
+      ActiveStorage::Blob.create_and_upload!(io: StringIO.new('recent'), filename: 'photo.png', content_type: 'image/png')
+    end
+
+    it 'counts exactly what runs without a limit then delete, by reason' do
+      stored_images
+      due = described_class.new.due
+
+      expect(due.transform_values { |blobs| blobs.map(&:byte_size).sort })
+        .to eq('operator_spam' => [ 3, 5 ], 'automatic_spam' => [ 7 ], 'unattached_upload' => [ 13 ], 'unreferenced_legacy_upload' => [ 17 ])
+
+      result = described_class.run(limit: 100)
+
+      expect(result.deleted_blobs).to eq(due.transform_values(&:size))
+      expect(result.deleted_bytes).to eq(due.values.flatten.sum(&:byte_size))
+      expect(result.due_blobs.values).to all(be_zero)
+      expect(ActiveStorage::Blob.where(id: due.values.flatten.map(&:id))).to be_empty
+    end
+
+    it 'counts an image embedded in both kinds of expired spam once' do
+      shared = upload('b' * 23)
+      expired_spam(shared, source: :operator)
+      expired_spam(shared, source: :automatic)
+
+      expect(described_class.new.due.transform_values(&:size))
+        .to include('operator_spam' => 1, 'automatic_spam' => 0)
+
+      result = described_class.run(limit: 100)
+
+      expect(result.deleted_blobs.values.sum).to eq(1)
+      expect(result.deleted_bytes).to eq(23)
+      expect(ActiveStorage::Blob.exists?(shared.id)).to be(false)
+    end
+
+    it 'reports what is left after a run reaches its limit, and everything after a dry run' do
+      stored_images
+
+      expect(described_class.run(dry_run: true, limit: 100)).to have_attributes(
+        due_blobs: { 'operator_spam' => 2, 'automatic_spam' => 1, 'unattached_upload' => 1, 'unreferenced_legacy_upload' => 1 },
+        due_bytes: { 'operator_spam' => 8, 'automatic_spam' => 7, 'unattached_upload' => 13, 'unreferenced_legacy_upload' => 17 }
+      )
+      expect(described_class.run(limit: 2).due_blobs.values.sum).to eq(3)
+    end
+  end
+
   it 'summarizes a run on one line' do
     result = described_class::Result.new(dry_run: false, deleted_blobs: { 'automatic_spam' => 2, 'unattached_upload' => 1 },
-      deleted_bytes: 400, kept_shared_blobs: 1, failed_deletes: 0, limit_reached: false)
+      deleted_bytes: 400, kept_shared_blobs: 1, failed_deletes: 0, limit_reached: false, due_blobs: {}, due_bytes: {})
 
     expect(result.to_s).to eq('images:purge operator_spam=0 automatic_spam=2 unattached_upload=1 unreferenced_legacy_upload=0 ' \
       'deleted_bytes=400 kept_shared_blobs=1 failed_deletes=0 limit_reached=false')

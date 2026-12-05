@@ -29,13 +29,23 @@ class OrphanedImages
         # query started keeps the image.
         next if blob.attachments.where.not(record_type: "ImageUpload").exists?
 
-        legacy_attachments = blob.attachments.where(record_type: "ImageUpload")
+        legacy_attachments = legacy_upload_attachments.where(blob:)
         reason = legacy_attachments.exists? ? "unreferenced_legacy_upload" : "unattached_upload"
         ImageUpload.where(id: legacy_attachments.select(:record_id)).delete_all
         legacy_attachments.delete_all
         reason
       end
     end
+  end
+
+  # What #purge would delete without its limit, by reason (ImageCleanup#due).
+  def due
+    cleanup.read_descriptions
+    legacy_uploads = legacy_upload_attachments.select(:blob_id)
+    {
+      "unattached_upload" => unreferenced(candidates.where.not(id: legacy_uploads)),
+      "unreferenced_legacy_upload" => unreferenced(candidates.where(id: legacy_uploads))
+    }
   end
 
   # Blobs older than the grace period attached to nothing but ImageUpload
@@ -50,4 +60,8 @@ class OrphanedImages
   private
 
   attr_reader :cleanup
+
+  def legacy_upload_attachments = ActiveStorage::Attachment.where(record_type: "ImageUpload")
+
+  def unreferenced(blobs) = blobs.reject { cleanup.references.include?(it) }
 end

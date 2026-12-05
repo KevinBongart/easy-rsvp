@@ -1,0 +1,173 @@
+<% content_for :title, "Maintenance · Easy RSVP" %>
+
+<%= render "tabs" %>
+
+<h1>Maintenance</h1>
+
+<%= render "nightly_task_alert", tasks: @nightly_tasks %>
+<%= render "spam_review_alert", status: @spam_review_status %>
+
+<section aria-labelledby="nightly-tasks-heading" class="mb-4">
+  <h2 id="nightly-tasks-heading" class="h3">Nightly tasks</h2>
+  <% @report.nightly_tasks.each do |task| %>
+    <% runs = @report.recent_runs.fetch(task.name, []) %>
+    <div class="mb-4" id="nightly-task-<%= task.name.parameterize %>">
+      <h3 class="h5"><code><%= task.name %></code></h3>
+      <p class="mb-1"><%= task.description %></p>
+      <ul class="list-unstyled small mb-2">
+        <li>Last success: <%= task.last_success ? admin_time_with_age(task.last_success.started_at) : "never" %></li>
+        <li>
+          Last run:
+          <% if task.last_run %>
+            <%= maintenance_run_outcome(task.last_run) %> <%= admin_time_with_age(task.last_run.started_at) %>
+          <% elsif (dry_run = @report.latest_dry_run(task.name)) %>
+            no real run yet, only a dry run: <%= maintenance_run_outcome(dry_run) %> <%= admin_time_with_age(dry_run.started_at) %>; the first real run comes with the next nightly cron
+          <% else %>
+            none recorded yet; the first run comes with the next nightly cron
+          <% end %>
+        </li>
+        <li>Honeybadger check-in: <%= task.check_in_configured? ? "on" : "off" %> (<code><%= MaintenanceRun.check_in_variable(task.name) %></code>)</li>
+      </ul>
+      <% if runs.any? %>
+        <%# A list rather than a table: the summaries are sentences, which a
+            table column squeezes to a few words a line on a phone. %>
+        <ol class="list-unstyled border-top" role="list" aria-label="Runs of <%= task.name %> in the last <%= Admin::MaintenanceReport::RECENT_RUNS.inspect %>, newest first">
+          <% runs.each do |run| %>
+            <li class="maintenance-run border-bottom py-2">
+              <div class="d-flex flex-wrap align-items-center column-gap-2 small">
+                <span class="run-started text-nowrap"><%= admin_time(run.started_at) %></span>
+                <span class="run-outcome text-nowrap">
+                  <%= maintenance_run_outcome(run) %>
+                  <% if run.dry_run? %><span class="badge text-bg-secondary">dry run</span><% end %>
+                </span>
+                <span class="visually-hidden">took</span>
+                <span class="run-duration text-nowrap text-muted"><%= maintenance_duration(run) %></span>
+              </div>
+              <div class="run-summary small"><%= maintenance_run_summary(run) %></div>
+            </li>
+          <% end %>
+        </ol>
+      <% else %>
+        <p class="small text-muted">No runs in the last <%= Admin::MaintenanceReport::RECENT_RUNS.inspect %>.</p>
+      <% end %>
+    </div>
+  <% end %>
+</section>
+
+<section aria-labelledby="pending-work-heading" class="mb-4">
+  <h2 id="pending-work-heading" class="h3">Pending work</h2>
+  <h3 class="h5">Images due for deletion</h3>
+  <% if (run = @report.counted_image_purge) %>
+    <% due_blobs, due_bytes = run.counts.values_at("due_blobs", "due_bytes") %>
+    <% total = due_blobs.values.sum %>
+    <p>
+      <%= run.dry_run? ? "Counted by the dry run of" : "After the run of" %> <%= admin_time_with_age(run.finished_at) %>:
+      <strong><%= pluralize(number_with_delimiter(total), "image") %></strong> (<%= number_to_human_size(due_bytes.values.sum) %>) still due<% if total.positive? %>,
+      about <%= pluralize((total / ImageCleanup::MAXIMUM_BLOBS_PER_RUN.to_f).ceil, "night") %> at <%= ImageCleanup::MAXIMUM_BLOBS_PER_RUN %> a night<% end %>.
+    </p>
+    <div class="table-responsive">
+      <table class="table table-sm w-auto">
+        <thead>
+          <tr><th scope="col">Reason</th><th scope="col" class="text-end">Images</th><th scope="col" class="text-end">Size</th></tr>
+        </thead>
+        <tbody>
+          <% due_blobs.each do |reason, count| %>
+            <tr>
+              <th scope="row" class="fw-normal"><%= image_reason(reason).upcase_first %></th>
+              <td class="text-end"><%= number_with_delimiter(count) %></td>
+              <td class="text-end text-nowrap"><%= number_to_human_size(due_bytes[reason]) %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  <% else %>
+    <p>Counted by each <code>images:purge</code> run; none has finished yet.</p>
+  <% end %>
+  <p>Stored files now, resized copies included: <%= number_with_delimiter(@report.stored_file_count) %> (<%= number_to_human_size(@report.stored_file_bytes) %>).</p>
+</section>
+
+<section aria-labelledby="health-heading" class="mb-4">
+  <h2 id="health-heading" class="h3">Spam and Jev</h2>
+  <% status = @spam_review_status %>
+  <ul class="list-unstyled">
+    <li>
+      Jev:
+      <% if !Event::SpamReview.enabled? %>
+        off (<code>TYPESAFE_API_KEY</code> is not set)
+      <% elsif status.failing? %>
+        <span class="badge text-bg-danger">failing</span> since <%= admin_time_with_age(status.failing_since) %>, <%= pluralize(status.consecutive_failures, "failure") %> in a row
+      <% else %>
+        <span class="badge text-bg-success">answering</span>
+      <% end %>
+    </li>
+    <li>Last successful review: <%= status.last_succeeded_at ? admin_time_with_age(status.last_succeeded_at) : "never" %></li>
+    <li>Last failure: <% if status.last_failed_at %><%= admin_time_with_age(status.last_failed_at) %>, <code><%= status.last_error %></code><% else %>never<% end %></li>
+  </ul>
+  <% last_day, last_week = @report.events_created_by_spam_source(1.day), @report.events_created_by_spam_source(7.days) %>
+  <div class="table-responsive">
+    <table class="table table-sm w-auto">
+      <thead>
+        <tr><th scope="col">Events created</th><th scope="col" class="text-end">Last 24 hours</th><th scope="col" class="text-end">Last 7 days</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row" class="fw-normal">All</th><td class="text-end"><%= last_day.values.sum %></td><td class="text-end"><%= last_week.values.sum %></td></tr>
+        <tr><th scope="row" class="fw-normal">Flagged as spam automatically (rules or Jev)</th><td class="text-end"><%= last_day.fetch("automatic", 0) %></td><td class="text-end"><%= last_week.fetch("automatic", 0) %></td></tr>
+        <tr><th scope="row" class="fw-normal">Marked as spam by you</th><td class="text-end"><%= last_day.fetch("operator", 0) %></td><td class="text-end"><%= last_week.fetch("operator", 0) %></td></tr>
+        <tr><th scope="row" class="fw-normal">Marked as not spam by you</th><td class="text-end"><%= last_day.fetch("cleared", 0) %></td><td class="text-end"><%= last_week.fetch("cleared", 0) %></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    Jev over the last 7 days: scored <%= pluralize(@report.jev_scored_count(7.days), "event") %>,
+    of which <%= @report.jev_flagged_count(7.days) %> still flagged (score of at least <%= Event::SpamReview::THRESHOLD %>);
+    <%= pluralize(@report.unreviewed_count(7.days), "event") %> passed the rules with no Jev score or decision from you.
+  </p>
+  <p>
+    Clients refused event creation right now: <%= @report.limited_client_count %>
+    (they created <%= RecentEventCreation::LIMIT %> events in the last <%= RecentEventCreation::WINDOW.inspect %>,
+    or spam in the last <%= RecentEventCreation::SPAM_BLOCK.inspect %>).
+  </p>
+  <p class="mb-0">
+    Old descriptions awaiting review in <code>legacy_event_body_conflicts</code>: <%= @report.legacy_body_conflict_count %>
+    (kept when the legacy <code>events.body</code> column was removed because they differed from the current description).
+  </p>
+</section>
+
+<section aria-labelledby="platform-heading" class="mb-4">
+  <h2 id="platform-heading" class="h3">Platform</h2>
+  <% if @report.postgresql_past_end_of_life? %>
+    <div class="alert alert-danger" role="alert">
+      PostgreSQL <%= @report.postgresql_version %> is past its end of life<% if @report.postgresql_end_of_life %> (<%= @report.postgresql_end_of_life.to_fs(:long) %>)<% end %>: it gets no more security fixes.
+      Upgrade with <code>docs/POSTGRESQL_UPGRADE.md</code>.
+    </div>
+  <% elsif @report.postgresql_upgrade_recommended? %>
+    <div class="alert alert-warning" role="alert">
+      PostgreSQL <%= @report.postgresql_version %> is older than <%= Admin::MaintenanceReport::RECOMMENDED_POSTGRESQL_MAJOR %>, which CI tests against.
+      It is supported until <%= @report.postgresql_end_of_life.to_fs(:long) %>; upgrade with <code>docs/POSTGRESQL_UPGRADE.md</code>.
+    </div>
+  <% end %>
+  <ul class="list-unstyled">
+    <li>Release: <code><%= @report.release %></code></li>
+    <li>Ruby <%= RUBY_VERSION %>, Rails <%= Rails.version %>, PostgreSQL <%= @report.postgresql_version %><% if (end_of_life = @report.postgresql_end_of_life) && !end_of_life.past? %> (supported until <%= end_of_life.to_fs(:long) %>)<% end %></li>
+    <li>Database size: <%= number_to_human_size(@report.database_bytes) %></li>
+  </ul>
+  <div class="table-responsive">
+    <table class="table table-sm w-auto">
+      <caption class="visually-hidden">Largest tables</caption>
+      <thead>
+        <tr><th scope="col">Largest tables</th><th scope="col" class="text-end">Size</th><th scope="col" class="text-end">Rows</th></tr>
+      </thead>
+      <tbody>
+        <% @report.largest_tables.each do |name, bytes, rows| %>
+          <tr>
+            <th scope="row" class="fw-normal text-break"><code><%= name %></code></th>
+            <td class="text-end text-nowrap"><%= number_to_human_size(bytes) %></td>
+            <td class="text-end"><%= rows ? number_with_delimiter(rows) : "–" %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+  <p class="small text-muted mb-0">Row counts are PostgreSQL’s estimates; “–” until it first analyzes the table.</p>
+</section>

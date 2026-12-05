@@ -35,6 +35,35 @@ class Event < ApplicationRecord
   has_many :rsvps, dependent: :destroy
   has_rich_text :body
 
+  # Public links name an event by its link id: its random public_number,
+  # encoded with Sqids into mixed-case letters and digits, usually 9
+  # characters and never fewer than 8. A link id never contains the hyphen
+  # that starts the title slug. Link ids are never stored, so a sqids version
+  # that encoded differently would break every link already shared: the gem
+  # is pinned, and event_spec.rb holds known encodings.
+  LINK_IDS = Sqids.new(min_length: 8)
+  # The database draws 48 random bits for each public number. With 18,000
+  # events, a new one draws a taken number about once in 15 billion: its
+  # insert then fails on the unique index and the organizer submits again,
+  # which is simpler than retrying here.
+  PUBLIC_NUMBERS = 0...2**48
+  # Events created before link ids existed keep answering to their old hashid
+  # (6 characters, so never a link id). legacy_hashid stores it; new events
+  # have none, because hashids derive from the sequential id. The column
+  # defaults to PENDING_LEGACY_HASHID only for events the previous release
+  # created during the deploy that added it (see
+  # AddPublicNumberAndLegacyHashidToEvents).
+  PENDING_LEGACY_HASHID = "".freeze
+  attribute :legacy_hashid, default: nil
+
+  # Who decided the event is spam, or not: Event::SpamCheck or Jev flag it
+  # (automatic), an operator marks it (operator), or an operator says it is
+  # not spam (cleared). A database check ties operator and automatic to
+  # spam_at, and cleared to its absence. Change it only through the commands
+  # below (mark_as_spam!, mark_as_not_spam!, flag_as_spam!), not the enum's
+  # bang methods, which skip spam_at and RecentEventCreation.
+  enum :spam_source, { operator: "operator", automatic: "automatic", cleared: "cleared" }, prefix: true
+
   scope :spam, -> { where.not(spam_at: nil) }
   scope :not_spam, -> { where(spam_at: nil) }
   # Took place, and was created, more than ARCHIVE_AFTER ago. The creation
@@ -55,7 +84,7 @@ class Event < ApplicationRecord
   # earlier spam_at when an operator confirms it. spam_decided_at was
   # backfilled from spam_at for older marks; spam_at covers any gap.
   scope :operator_spam_marked_before, ->(cutoff) do
-    where(spam_source: "operator").where("COALESCE(events.spam_decided_at, events.spam_at) < ?", cutoff)
+    spam_source_operator.where("COALESCE(events.spam_decided_at, events.spam_at) < ?", cutoff)
   end
   # Flagged by the Ruby rules or Jev before the cutoff and not edited since.
   # Every title or description edit touches updated_at (Action Text touches
@@ -65,7 +94,7 @@ class Event < ApplicationRecord
   # both. Cleared events and events edited out of spam have another
   # spam_source and never match.
   scope :automatic_spam_unedited_since, ->(cutoff) do
-    where(spam_source: "automatic", spam_at: ...cutoff, updated_at: ...cutoff)
+    spam_source_automatic.where(spam_at: ...cutoff, updated_at: ...cutoff)
   end
 
   normalizes :time_zone, with: ->(time_zone) { time_zone.presence }
@@ -87,6 +116,41 @@ class Event < ApplicationRecord
   validate :time_zone_is_known
   validate :schedule_ends_after_it_starts
   validate :schedule_uses_event_date
+
+  # The event a public link names: its link id or, for an event created
+  # before link ids existed, its old hashid. Only the canonical encoding of a
+  # public number counts, so each event has exactly one link id.
+  def self.find_by_link_id!(link_id)
+    link_id = link_id.to_s
+    public_number = public_number_from(link_id)
+    event = find_by(public_number:) if public_number
+    event ||= find_by_old_hashid(link_id)
+    event || raise(ActiveRecord::RecordNotFound.new("Couldn't find Event with link id #{link_id.inspect}", name))
+  end
+
+  def self.public_number_from(link_id)
+    numbers = LINK_IDS.decode(link_id)
+    numbers.first if numbers.one? && PUBLIC_NUMBERS.cover?(numbers.first) && LINK_IDS.encode(numbers) == link_id
+  end
+  private_class_method :public_number_from
+
+  def self.find_by_old_hashid(hashid)
+    return if hashid == PENDING_LEGACY_HASHID
+
+    find_by(legacy_hashid: hashid) || store_pending_legacy_hashid(hashid)
+  end
+  private_class_method :find_by_old_hashid
+
+  # An event the previous release created mid-deploy, whose creator got a
+  # hashid link, stores its hashid the first time the link is followed.
+  # hashid-rails decodes only canonical hashids.
+  def self.store_pending_legacy_hashid(hashid)
+    id = decode_id(hashid) or return
+    event = find_by(id:, legacy_hashid: PENDING_LEGACY_HASHID)
+    event&.update_column(:legacy_hashid, hashid)
+    event
+  end
+  private_class_method :store_pending_legacy_hashid
 
   def spam?
     spam_at.present?
@@ -133,12 +197,13 @@ class Event < ApplicationRecord
 
   # Marked by an operator; final, and the organizer loses access.
   def spam_locked?
-    spam_source == "operator"
+    spam_source_operator?
   end
 
-  # Marked by Event::SpamCheck; the organizer can edit the event to clear it.
+  # Flagged by Event::SpamCheck or Jev; the organizer can edit the event to
+  # clear it.
   def flagged_as_spam?
-    spam_source == "automatic"
+    spam_source_automatic?
   end
 
   # Flagged automatically with enough certainty (see CONFIDENT_SPAM_REASONS)
@@ -151,13 +216,48 @@ class Event < ApplicationRecord
 
   # An operator decided this is not spam; automatic checks leave it alone.
   def cleared_of_spam?
-    spam_source == "cleared"
+    spam_source_cleared?
   end
 
   # Events the Ruby rules let through and no operator has decided on get a
-  # second opinion from Event::SpamReview.
+  # second opinion from Event::SpamReview, usually once per text: every title
+  # or description edit resets spam_score (apply_spam_check), so a score means
+  # Jev already judged the current text. This only spares calls for reviews
+  # that start after one has finished (two jobs running at once both call);
+  # the organizer rate limit bounds the rest.
   def spam_review_needed?
-    spam_source.nil? && Event::SpamReview.enabled?
+    spam_source.nil? && spam_score.nil? && Event::SpamReview.enabled?
+  end
+
+  # The spam commands below write with update_columns: a decision on the
+  # event is not an edit, so it must not run the save-time spam check or
+  # validations (older events may not pass today's), nor touch updated_at,
+  # which automatic_spam_unedited_since reads as the last edit. They record
+  # the outcome in RecentEventCreation themselves, since skipping callbacks
+  # also skips became_spam?.
+
+  # An operator's mark: final, and the organizer loses access. An earlier
+  # automatic flag keeps its spam_at; spam_decided_at makes the latest
+  # decisions Event::SpamReview's examples and starts image retention.
+  def mark_as_spam!
+    update_columns(spam_at: spam_at || Time.current, spam_source: :operator, spam_decided_at: Time.current)
+    RecentEventCreation.record_spam!(self)
+  end
+
+  # An operator's "Not spam": guests see the event again, automatic checks
+  # skip it, and its creator may create events again.
+  def mark_as_not_spam!
+    update_columns(spam_at: nil, spam_source: :cleared, spam_decided_at: Time.current)
+    RecentEventCreation.clear_spam!(self)
+  end
+
+  # Jev's automatic flag (EventSpamReviewJob), with the score that set it. Like
+  # a flag from the Ruby rules, the organizer can edit it away. It overwrites
+  # whatever decision is there, so the caller must check spam_review_needed?
+  # under the row lock first.
+  def flag_as_spam!(score:)
+    update_columns(spam_at: Time.current, spam_source: :automatic, spam_score: score)
+    RecentEventCreation.record_spam!(self)
   end
 
   def timed?
@@ -197,8 +297,12 @@ class Event < ApplicationRecord
     local_schedule_time(ends_at)
   end
 
+  def link_id
+    @link_id ||= LINK_IDS.encode([ public_number ]) if public_number
+  end
+
   def to_param
-    "#{hashid}-#{title.parameterize}"
+    "#{link_id}-#{title.parameterize}"
   end
 
   private
@@ -212,9 +316,13 @@ class Event < ApplicationRecord
   def apply_spam_check
     self.spam_verdict_hidden = true if confidently_spam_before_edit?
     self.spam_score = nil
+    # Written even when this copy already reads nil: EventSpamReviewJob may
+    # have scored the previous text since the event was loaded, and that score
+    # would otherwise stand for the new text, which would then go unreviewed.
+    spam_score_will_change!
     if Event::SpamCheck.spam?(title: title.to_s, html: spam_check_html)
       self.spam_at ||= Time.current
-      self.spam_source = "automatic"
+      self.spam_source = :automatic
     elsif flagged_as_spam?
       self.spam_at = nil
       self.spam_source = nil
@@ -236,7 +344,7 @@ class Event < ApplicationRecord
   # the edit that drops below the bar would tell the spammer they were caught,
   # and which change mattered.
   def confidently_spam_before_edit?
-    return false if new_record? || spam_source_was != "automatic" || spam_verdict_hidden?
+    return false if new_record? || spam_source_in_database != "automatic" || spam_verdict_hidden?
 
     confident_spam_signals?(spam_score_was, title_was, rich_text_body&.body_was&.to_html.to_s)
   end

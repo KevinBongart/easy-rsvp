@@ -70,9 +70,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_120000) do
     t.float "spam_score"
     t.datetime "spam_decided_at"
     t.boolean "spam_verdict_hidden", default: false, null: false
+    t.bigint "public_number", default: -> { "((('x'::text || encode(gen_random_bytes(6), 'hex'::text)))::bit(48))::bigint" }, null: false
+    t.string "legacy_hashid", default: ""
     t.datetime "archived_at"
     t.index ["archived_at"], name: "index_events_on_archived_at"
     t.index ["created_at"], name: "index_events_on_created_at"
+    t.index ["legacy_hashid"], name: "index_events_on_legacy_hashid", unique: true, where: "((legacy_hashid)::text <> ''::text)"
+    t.index ["public_number"], name: "index_events_on_public_number", unique: true
     t.check_constraint "ends_at IS NULL OR starts_at IS NULL OR ends_at > starts_at", name: "events_schedule_ordered"
     t.check_constraint "spam_at IS NULL AND (spam_source IS NULL OR spam_source::text = 'cleared'::text) OR spam_at IS NOT NULL AND (spam_source::text = ANY (ARRAY['operator'::character varying, 'automatic'::character varying]::text[]))", name: "events_spam_source_matches_spam_at"
     t.check_constraint "starts_at IS NULL AND ends_at IS NULL AND time_zone IS NULL OR starts_at IS NOT NULL AND ends_at IS NOT NULL AND time_zone IS NOT NULL AND btrim(time_zone::text) <> ''::text", name: "events_schedule_complete"
@@ -91,6 +95,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_120000) do
     t.bigint "event_id", null: false
     t.datetime "event_updated_at", null: false
     t.index ["event_id"], name: "index_legacy_event_body_conflicts_on_event_id", unique: true
+  end
+
+  create_table "maintenance_runs", force: :cascade do |t|
+    t.string "task", null: false
+    t.boolean "dry_run", default: false, null: false
+    t.datetime "started_at", null: false
+    t.datetime "finished_at"
+    t.string "outcome"
+    t.jsonb "counts", default: {}, null: false
+    t.string "error"
+    t.datetime "overdue_notified_at"
+    t.index ["task", "started_at"], name: "index_maintenance_runs_on_task_and_started_at"
+    t.check_constraint "(outcome IS NULL) = (finished_at IS NULL)", name: "maintenance_runs_outcome_when_finished"
+    t.check_constraint "outcome::text = ANY (ARRAY['succeeded'::character varying, 'failed'::character varying, 'stopped'::character varying]::text[])", name: "maintenance_runs_known_outcome"
   end
 
   create_table "recent_event_creations", force: :cascade do |t|

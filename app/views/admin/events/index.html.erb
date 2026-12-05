@@ -1,7 +1,10 @@
 <% content_for :title, "Events admin · Easy RSVP" %>
 
+<%= render "tabs" %>
+
 <h1>Events admin</h1>
 
+<%= render "nightly_task_alert", tasks: @nightly_tasks %>
 <%= render "spam_review_alert", status: @spam_review_status %>
 
 <div class="admin-statistics mb-3">
@@ -74,63 +77,64 @@
     carries its own data-turbo-confirm, which Turbo reads from the submitter. %>
 <%= form_tag "", method: :post, id: "spam-actions", class: "d-none" do %><% end %>
 
-<table class="table table-sm table-striped table-hover">
-  <thead>
-    <tr>
-      <th scope="col">#</th>
-      <th scope="col">Name</th>
-      <th scope="col">Date</th>
-      <th scope="col" class="text-end">RSVPs</th>
-      <th scope="col">Attachments</th>
-      <% if params[:spam] == "1" %>
-        <th scope="col">Created</th>
-      <% end %>
-      <th scope="col">Admin</th>
-      <th scope="col" class="text-end" title="Jev advertising score">Jev</th>
-      <th scope="col"><span class="visually-hidden">Spam actions</span></th>
-    </tr>
-  </thead>
-  <tbody>
-    <% @events.each do |event| %>
-      <% hashid = event.hashid %>
-      <% public_path = admin_event_row_path(:public, event, hashid:) %>
+<div class="table-responsive">
+  <table class="table table-sm table-striped table-hover">
+    <thead>
       <tr>
-        <th scope="row" class="text-nowrap"><%= link_to event.id, public_path %></th>
-        <td><%= link_to event.title, public_path %><% if event.flagged_as_spam? %> <span class="badge text-bg-warning">auto-flagged</span><% end %><% if event.archived? %> <span class="badge text-bg-secondary">archived</span><% end %></td>
-        <td class="text-nowrap">
-          <%= event.date %>
-          <% if (time = event_time(event)) %>
-            <small class="d-block text-muted"><%= time %></small>
-          <% end %>
-        </td>
-        <td class="text-nowrap text-end"><code class="small"><%= event.rsvps_count %></code></td>
-        <td class="text-nowrap">
-          <% if event.attachments_count.to_i.positive? %>
-            <%= pluralize(event.attachments_count.to_i, "file") %> ·
-            <%= number_to_human_size(event.attachments_size.to_i) %>
-          <% end %>
-        </td>
+        <th scope="col">#</th>
+        <th scope="col">Name</th>
+        <th scope="col">Date</th>
+        <th scope="col" class="text-end">RSVPs</th>
+        <th scope="col">Attachments</th>
         <% if params[:spam] == "1" %>
-          <td class="text-nowrap small"><%= admin_time(event.created_at) %></td>
+          <th scope="col">Created</th>
         <% end %>
-        <td class="text-nowrap"><code class="small"><%= link_to event.admin_token.split('-').first, admin_event_row_path(:organizer, event, hashid:), class: "text-body" %></code></td>
-        <td class="text-nowrap text-end"><% if event.spam_score %><code class="small" title="Jev advertising score"><%= number_with_precision(event.spam_score, precision: 2) %></code><% end %></td>
-        <td class="text-nowrap">
-          <% unless event.spam_locked? %>
-            <button type="submit" form="spam-actions" formaction="<%= admin_event_row_path(:mark_spam, event, hashid:) %>"
-              class="btn btn-link btn-sm p-0 align-baseline text-danger"
-              data-turbo-confirm="<%= "Mark “#{event.title}” as spam? Guests and its organizer will see it as removed." %>">Mark spam</button>
-          <% end %>
-          <% if event.spam? %>
-            <button type="submit" form="spam-actions" formaction="<%= admin_event_row_path(:unmark_spam, event, hashid:) %>"
-              class="btn btn-link btn-sm p-0 align-baseline"
-              data-turbo-confirm="<%= "Restore “#{event.title}”? Guests will be able to see it again, and automatic spam checks will skip it." %>">Not spam</button>
-          <% end %>
-        </td>
+        <th scope="col">Admin</th>
+        <th scope="col" class="text-end" title="Jev advertising score">Jev</th>
+        <th scope="col"><span class="visually-hidden">Spam actions</span></th>
       </tr>
-    <% end %>
-  </tbody>
-</table>
+    </thead>
+    <tbody>
+      <% @events.each do |event| %>
+        <% public_path = admin_event_row_path(:public, event) %>
+        <tr>
+          <th scope="row" class="text-nowrap"><%= link_to event.id, public_path %></th>
+          <td><%= link_to event.title, public_path %><% if event.flagged_as_spam? %> <span class="badge text-bg-warning">auto-flagged</span><% end %><% if event.archived? %> <span class="badge text-bg-secondary">archived</span><% end %></td>
+          <td class="text-nowrap">
+            <%= event.date %>
+            <% if (time = event_time(event)) %>
+              <small class="d-block text-muted"><%= time %></small>
+            <% end %>
+          </td>
+          <td class="text-nowrap text-end"><code class="small"><%= event.rsvps_count %></code></td>
+          <td class="text-nowrap">
+            <% if event.attachments_count.to_i.positive? %>
+              <%= pluralize(event.attachments_count.to_i, "file") %> ·
+              <%= number_to_human_size(event.attachments_size.to_i) %>
+            <% end %>
+          </td>
+          <% if params[:spam] == "1" %>
+            <td class="text-nowrap small"><%= admin_time(event.created_at) %></td>
+          <% end %>
+          <td class="text-nowrap"><code class="small"><%= link_to event.admin_token.split('-').first, admin_event_row_path(:organizer, event), class: "text-body" %></code></td>
+          <td class="text-nowrap text-end"><% if event.spam_score %><code class="small" title="Jev advertising score"><%= number_with_precision(event.spam_score, precision: 2) %></code><% end %></td>
+          <td class="text-nowrap">
+            <% unless event.spam_locked? %>
+              <button type="submit" form="spam-actions" formaction="<%= admin_event_row_path(:mark_spam, event) %>"
+                class="btn btn-link btn-sm p-0 align-baseline text-danger"
+                data-turbo-confirm="<%= "Mark “#{event.title}” as spam? Guests and its organizer will see it as removed." %>">Mark spam</button>
+            <% end %>
+            <% if event.spam? %>
+              <button type="submit" form="spam-actions" formaction="<%= admin_event_row_path(:mark_not_spam, event) %>"
+                class="btn btn-link btn-sm p-0 align-baseline"
+                data-turbo-confirm="<%= "Restore “#{event.title}”? Guests will be able to see it again, and automatic spam checks will skip it." %>">Not spam</button>
+            <% end %>
+          </td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+</div>
 
 <%= paginate @events %>
 

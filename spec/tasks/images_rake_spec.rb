@@ -20,7 +20,7 @@ RSpec.describe 'images:purge' do
     blob = upload
     event = create(:event, title: 'Private party at 12 Example Street')
     event.update!(body: %(<action-text-attachment sgid="#{blob.attachable_sgid}"></action-text-attachment>))
-    event.update_columns(spam_at: 31.days.ago, spam_source: 'operator', spam_decided_at: 31.days.ago)
+    event.update_columns(spam_at: 31.days.ago, spam_source: :operator, spam_decided_at: 31.days.ago)
 
     expect { task.invoke }.to output(
       "images:purge deleted blob_id=#{blob.id} key=#{blob.key} byte_size=42 reason=operator_spam\n" \
@@ -29,6 +29,10 @@ RSpec.describe 'images:purge' do
     ).to_stdout
 
     expect(ActiveStorage::Blob.exists?(blob.id)).to be(false)
+    expect(MaintenanceRun.sole).to have_attributes(task: 'images:purge', dry_run: false, outcome: 'succeeded')
+    expect(MaintenanceRun.sole.counts).to include('deleted_blobs' => include('operator_spam' => 1), 'deleted_bytes' => 42,
+      'due_blobs' => include('operator_spam' => 0))
+    expect(MaintenanceRun.sole.counts.to_s).not_to include('Example Street', 'photo.png')
   end
 
   it 'only lists what it would delete with DRY_RUN=1' do
@@ -38,6 +42,7 @@ RSpec.describe 'images:purge' do
     expect { task.invoke }.to output(/would delete blob_id=#{blob.id} .*\nimages:purge dry_run .*unattached_upload=1/).to_stdout
 
     expect(ActiveStorage::Blob.exists?(blob.id)).to be(true)
+    expect(MaintenanceRun.sole).to have_attributes(dry_run: true, outcome: 'succeeded')
   end
 
   it 'deletes when DRY_RUN is 0' do
@@ -49,11 +54,20 @@ RSpec.describe 'images:purge' do
   end
 
   it 'exits non-zero when a stored file could not be deleted' do
-    result = ImageCleanup::Result.new(dry_run: false, deleted_blobs: {}, deleted_bytes: 0, kept_shared_blobs: 0, failed_deletes: 1, limit_reached: false)
+    result = ImageCleanup::Result.new(dry_run: false, deleted_blobs: {}, deleted_bytes: 0, kept_shared_blobs: 0, failed_deletes: 1,
+      limit_reached: false, due_blobs: {}, due_bytes: {})
     allow(ImageCleanup).to receive(:run).and_return(result)
 
     expect { task.invoke }.to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }
       .and output(/failed_deletes=1/).to_stdout
+    expect(MaintenanceRun.sole).to have_attributes(outcome: 'failed', counts: include('failed_deletes' => 1))
+  end
+
+  it 'records a run that raised, then raises again' do
+    allow(ImageCleanup).to receive(:run).and_raise(ActiveRecord::StatementInvalid, 'secret detail')
+
+    expect { task.invoke }.to raise_error(ActiveRecord::StatementInvalid, 'secret detail')
+    expect(MaintenanceRun.sole).to have_attributes(outcome: 'failed', error: 'ActiveRecord::StatementInvalid')
   end
 
   it 'is scheduled daily by Dokku, one run at a time' do

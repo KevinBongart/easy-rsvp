@@ -47,13 +47,13 @@ class RecentEventCreation < ApplicationRecord
     end
   end
 
-  # Called wherever an event becomes spam, including writes that skip
-  # callbacks (the background review and admin marks use update_columns).
+  # Called wherever an event becomes spam: Event's after_save callback, and
+  # Event#flag_as_spam! and #mark_as_spam!, which skip callbacks.
   def self.record_spam!(event)
     where(event_id: event.id, spam_at: nil).update_all(spam_at: Time.current)
   end
 
-  # An operator decided the event is not spam.
+  # An operator decided the event is not spam (Event#mark_as_not_spam!).
   def self.clear_spam!(event)
     where(event_id: event.id).update_all(spam_at: nil)
   end
@@ -71,6 +71,15 @@ class RecentEventCreation < ApplicationRecord
     rows.any? { |_, spam_at| spam_at } || rows.count { |created_at, _| created_at >= window_start } >= LIMIT
   end
   private_class_method :limited?
+
+  # How many clients limited? refuses right now, for the admin Maintenance
+  # page: the same two rules, over every client.
+  def self.limited_client_count
+    recent = where(created_at: SPAM_BLOCK.ago..)
+    spam = recent.where.not(spam_at: nil).distinct.pluck(:client_digest)
+    busy = recent.where(created_at: WINDOW.ago..).group(:client_digest).having("COUNT(*) >= ?", LIMIT).pluck(:client_digest)
+    (spam | busy).size
+  end
 
   def self.client_key(remote_ip)
     address = IPAddr.new(remote_ip.to_s)

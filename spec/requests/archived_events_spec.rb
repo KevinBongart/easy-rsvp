@@ -22,7 +22,8 @@ RSpec.describe 'Archived events', type: :request do
     get event_path(event)
     expect_archived
 
-    get "/#{event.hashid}-birthday-at-12-example-street"
+    event.update_column(:legacy_hashid, event.hashid)
+    get "/#{event.legacy_hashid}-birthday-at-12-example-street"
     expect_archived
   end
 
@@ -41,7 +42,7 @@ RSpec.describe 'Archived events', type: :request do
 
   it 'takes no RSVP for an event archived after the guest opened it' do
     open_event = create(:event, date: 13.months.ago.to_date, created_at: 14.months.ago)
-    allow(Event).to receive(:find_by_hashid!).and_wrap_original do |find, *args|
+    allow(Event).to receive(:find_by_link_id!).and_wrap_original do |find, *args|
       find.call(*args).tap { Event.find(it.id).archive! }
     end
 
