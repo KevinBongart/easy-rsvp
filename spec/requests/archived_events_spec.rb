@@ -85,6 +85,35 @@ RSpec.describe 'Archived events', type: :request do
     expect(event.rsvps.pluck(:name, :response)).to contain_exactly([ 'Archived RSVP', 'yes' ], [ 'Archived RSVP', 'maybe' ])
   end
 
+  context 'when the event is archived while its organizer edits it' do
+    let(:open_event) do
+      create(:event, title: 'Garden party', date: 13.months.ago.to_date, created_at: 14.months.ago).tap do |event|
+        create(:rsvp, event:, name: 'Jane Doe')
+      end
+    end
+
+    before do
+      allow(Event).to receive(:find_by_link_id!).and_wrap_original do |find, *args|
+        find.call(*args).tap { Event.find(it.id).archive! }
+      end
+    end
+
+    it 'keeps the archived text' do
+      patch event_admin_path(open_event, open_event.admin_token), params: { event: { title: 'Garden party, take two' } }
+
+      expect_archived
+      expect(open_event.reload.title).to eq(Event::ARCHIVED_TITLE)
+    end
+
+    it 'keeps the archived guest names' do
+      rsvp = open_event.rsvps.sole
+      patch event_admin_rsvp_path(open_event, open_event.admin_token, rsvp), params: { rsvp: { name: 'Jane Doe' } }
+
+      expect_archived
+      expect(rsvp.reload.name).to eq(Rsvp::ARCHIVED_NAME)
+    end
+  end
+
   it 'still needs the organizer token' do
     get event_admin_path(event, 'wrong-token')
 

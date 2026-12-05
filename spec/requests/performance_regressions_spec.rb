@@ -107,9 +107,10 @@ RSpec.describe "Core request performance", type: :request do
     expect_metrics(
       update_metrics,
       label: "event update",
-      max_queries: 3,
+      # The second Event read is the row lock against Event#archive!.
+      max_queries: 4,
       max_allocations: 20_000,
-      instances: { "Event" => 1, "ActionText::RichText" => 1 }
+      instances: { "Event" => 2, "ActionText::RichText" => 1 }
     )
   end
 

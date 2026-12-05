@@ -54,7 +54,7 @@ model when applying the playbook's authentication and ownership guidance.
   guests unable to delete RSVPs recorded since; organizers can still remove them.
   Organizer RSVP mutations find the response through the token-authorized
   event's association.
-- The cross-event `/admin/events` dashboard and the `/admin/maintenance` page
+- The cross-event `/admin/events` dashboard (`/admin` redirects there) and the `/admin/maintenance` page
   use HTTP Basic authentication from `ADMIN_USER` and `ADMIN_PASSWORD`,
   applied by `Admin::BaseController`, which both admin controllers inherit. The separately named `Organizer*Controller` classes
   authorize event-scoped creator actions with `Event#admin_token`. An organizer
@@ -177,13 +177,21 @@ asset-compilation, and RSpec checks.
     every organizer change answers the same `410`. Operator-marked spam keeps
     its removed page for the organizer. `RsvpsController#create` saves under
     the event's row lock and re-checks `archived?`, so an RSVP sent while the
-    event is archived is refused instead of keeping a real name.
-  - Runs: one transaction per event, at most `MAXIMUM_EVENTS_PER_RUN` (500)
-    per run, one summary line of counts (`due_events`, `archived_events`,
-    `archived_rsvps`, `failed_events`), never content. `DRY_RUN=1` runs the
+    event is archived is refused instead of keeping a real name;
+    `OrganizerEventsController#update` and `OrganizerRsvpsController#update`
+    do the same, so an edit cannot write real text back.
+  - Runs: recorded with `MaintenanceRun.record("events:archive", ...)` and
+    listed on the Maintenance page with the live count still due. One
+    transaction per event, at most `MAXIMUM_EVENTS_PER_RUN` (500) per run,
+    counts only (`due_events`, `archived_events`, `archived_rsvps`,
+    `skipped_events`, `failed_events`), never content. Safety: the run loads
+    the events its query picked and checks each with
+    `Event#due_for_archiving?` (the same rule in Ruby); any disagreement
+    raises `MaintenanceRun::SafetyStop` before anything is archived.
+    `archive!` checks it again under its row lock and returns false (counted
+    as skipped) when the organizer moved the date since. `DRY_RUN=1` runs the
     same transactions and rolls each back. A failing event is reported with
-    `Rails.error.report` (event id only), skipped, and makes the task exit
-    non-zero. On the 2026-11-24 production copy, 4,813 events (42,953 RSVPs)
+    `Rails.error.report` (event id only), skipped, and fails the run. On the 2026-11-24 production copy, 4,813 events (42,953 RSVPs)
     were due at a 2026-12-04 cutover, and about 280 a month become due after.
   - Outside the database: S3 objects go with `images:purge`; Honeybadger,
     Scout, and server logs keep whatever they captured for their own retention
@@ -309,16 +317,18 @@ asset-compilation, and RSpec checks.
   runs after every recorded run and on every admin page load. A run killed
   mid-way is not a failure; repeated kills make the task overdue, and the
   alert then says the last run never finished. A recorded run only notices
-  another task overdue, so while `images:purge` is the only task, a dropped
-  cron entry is noticed on an admin page load or by its Honeybadger check-in.
+  another task overdue, so each task's run notices the other's dropped cron
+  entry; if both stop, only an admin page load or a Honeybadger check-in does.
   A task with no runs is never overdue. A successful real
   run calls `Honeybadger.check_in` when `HONEYBADGER_CHECKIN_<TASK>` is set
-  (`images:purge` → `HONEYBADGER_CHECKIN_IMAGES_PURGE`). A new task adds its
+  (`images:purge` → `HONEYBADGER_CHECKIN_IMAGES_PURGE`, `events:archive` →
+  `HONEYBADGER_CHECKIN_EVENTS_ARCHIVE`). A new task adds its
   name and description to `NightlyTask::DESCRIPTIONS` and, for readable
   counts, a branch in `Admin::MaintenanceHelper#maintenance_run_summary`.
   Both admin pages render `admin/base/_nightly_task_alert` and the Jev alert.
 - Maintenance page (`Admin::MaintenanceController`, `Admin::MaintenanceReport`):
-  recent runs (30 days, dry runs badged), images still due by reason as
+  recent runs (30 days, dry runs badged), events due for archiving and archived
+  so far (counted live: indexed queries), images still due by reason as
   counted by the newest `images:purge` run with counts, dry runs included (a
   dry run deletes nothing, so it counts everything due; `ImageCleanup#due`, the same
   queries and description references as the purge; computing it live means

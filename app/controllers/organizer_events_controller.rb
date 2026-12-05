@@ -33,7 +33,12 @@ class OrganizerEventsController < ApplicationController
   end
 
   def update
-    if @event.update(event_params)
+    # Event#archive! holds this row lock while it replaces the text, so an
+    # edit sent while the event is archived cannot write it back.
+    updated = @event.with_lock { !@event.archived? && @event.update(event_params) }
+    return render_archived_event if @event.archived?
+
+    if updated
       redirect_to event_admin_path(@event, @event.admin_token), notice: "Your event was updated."
     else
       render :edit, status: :unprocessable_content

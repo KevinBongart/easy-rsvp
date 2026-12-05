@@ -20,9 +20,21 @@ RSpec.describe 'events:archive' do
     event = past_event
 
     expect { task.invoke }.to output(
-      "events:archive due_events=1 archived_events=1 archived_rsvps=1 failed_events=0\n"
+      "events:archive due_events=1 archived_events=1 archived_rsvps=1 skipped_events=0 failed_events=0\n"
     ).to_stdout
     expect(event.reload).to be_archived
+    expect(MaintenanceRun.sole).to have_attributes(task: 'events:archive', dry_run: false, outcome: 'succeeded')
+    expect(MaintenanceRun.sole.counts).to eq('due_events' => 1, 'archived_events' => 1, 'archived_rsvps' => 1,
+      'skipped_events' => 0, 'failed_events' => 0)
+  end
+
+  it 'records a run stopped by its safety check, and exits non-zero' do
+    allow(EventArchival).to receive(:run).and_raise(MaintenanceRun::SafetyStop, '1 of the 1 events picked are not due')
+    allow(Rails.error).to receive(:report)
+
+    expect { task.invoke }.to raise_error(MaintenanceRun::SafetyStop)
+    expect(MaintenanceRun.sole).to have_attributes(task: 'events:archive', outcome: 'stopped',
+      error: 'MaintenanceRun::SafetyStop: 1 of the 1 events picked are not due')
   end
 
   it 'only counts what it would archive with DRY_RUN=1, printing no event content' do
@@ -30,13 +42,14 @@ RSpec.describe 'events:archive' do
     stub_const('ENV', ENV.to_h.merge('DRY_RUN' => '1'))
 
     expect { task.invoke }.to output(
-      "events:archive dry_run due_events=1 archived_events=1 archived_rsvps=1 failed_events=0\n"
+      "events:archive dry_run due_events=1 archived_events=1 archived_rsvps=1 skipped_events=0 failed_events=0\n"
     ).to_stdout
     expect(event.reload).not_to be_archived
+    expect(MaintenanceRun.sole).to have_attributes(task: 'events:archive', dry_run: true, outcome: 'succeeded')
   end
 
   it 'exits non-zero when an event could not be archived' do
-    result = EventArchival::Result.new(dry_run: false, due_events: 1, archived_events: 0, archived_rsvps: 0, failed_events: 1)
+    result = EventArchival::Result.new(dry_run: false, due_events: 1, archived_events: 0, archived_rsvps: 0, skipped_events: 0, failed_events: 1)
     allow(EventArchival).to receive(:run).and_return(result)
 
     expect { task.invoke }.to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }

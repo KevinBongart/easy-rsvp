@@ -42,6 +42,11 @@ module Admin
     # mistaken for nothing having happened.
     def latest_dry_run(task) = recent_runs.fetch(task, []).find(&:dry_run?)
 
+    # Counted live: an indexed query, unlike the images due.
+    def events_due_for_archiving = Event.due_for_archiving(@now).count
+
+    def archived_event_count = Event.where.not(archived_at: nil).count
+
     # Every stored file, resized copies included, unlike the counts of images
     # due (ImageCleanup#due).
     def stored_file_count = ActiveStorage::Blob.count

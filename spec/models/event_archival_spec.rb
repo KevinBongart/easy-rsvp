@@ -89,6 +89,13 @@ RSpec.describe EventArchival do
       expect(event.reload.archived_at).to be_within(1.second).of(1.day.ago)
     end
 
+    it 'does nothing to an event that is not due' do
+      event = create(:event, date: 13.months.ago.to_date, created_at: 1.week.ago)
+
+      expect(event.archive!(now:)).to be(false)
+      expect(event.reload).not_to be_archived
+    end
+
     it 'detaches embedded images, which images:purge then deletes unless another event still uses them' do
       own, shared, linked_legacy = upload('a'), upload('b'), upload('c')
       legacy_upload = ImageUpload.new.tap { it.image.attach(linked_legacy) }.tap(&:save!)
@@ -116,9 +123,32 @@ RSpec.describe EventArchival do
 
     expect(result).to have_attributes(dry_run: false, due_events: 1, archived_events: 1, archived_rsvps: 3, failed_events: 0)
     expect(result).to be_success
-    expect(result.to_s).to eq('events:archive due_events=1 archived_events=1 archived_rsvps=3 failed_events=0')
+    expect(result.to_s).to eq('events:archive due_events=1 archived_events=1 archived_rsvps=3 skipped_events=0 failed_events=0')
     expect(due.reload).to be_archived
     expect(upcoming.reload).not_to be_archived
+  end
+
+  it 'stops before archiving anything when the query picks an event the rule says is not due' do
+    due = past_event
+    upcoming = create(:event, title: 'Next week')
+    allow(Event).to receive(:due_for_archiving).and_return(Event.where(id: [ due.id, upcoming.id ]))
+
+    expect { described_class.run(now:) }.to raise_error(MaintenanceRun::SafetyStop,
+      "1 of the 2 events picked are not due (first id #{upcoming.id}); nothing was archived")
+    expect(due.reload).not_to be_archived
+    expect(upcoming.reload).not_to be_archived
+  end
+
+  it 'skips an event whose organizer moved its date after the run picked it' do
+    event = past_event
+    allow_any_instance_of(Event).to receive(:archive!).and_wrap_original do |archive, **options|
+      Event.where(id: archive.receiver.id).update_all(date: 1.month.from_now.to_date)
+      archive.call(**options)
+    end
+
+    expect(described_class.run(now:)).to have_attributes(due_events: 1, archived_events: 0, skipped_events: 1, failed_events: 0)
+    expect(event.reload).not_to be_archived
+    expect(event.title).to eq('Birthday at 12 Example Street')
   end
 
   it 'is idempotent' do

@@ -160,10 +160,18 @@ class Event < ApplicationRecord
     archived_at.present?
   end
 
+  # due_for_archiving in Ruby: EventArchival checks every event the query
+  # picked against it before archiving any, and archive! again under its lock.
+  def due_for_archiving?(now)
+    cutoff = now - ARCHIVE_AFTER
+    !archived? && date < cutoff.to_date && created_at < cutoff
+  end
+
   # Replaces everything the organizer and guests wrote with fixed text and
   # keeps what the admin statistics count: the event row with its dates,
   # publication and spam state, and every RSVP with its response. Returns
-  # false if the event was already archived.
+  # false if the event was already archived, or is no longer due because its
+  # organizer moved the date since it was picked.
   #
   # The writes skip callbacks on purpose: the archived text must not re-run
   # the spam check or queue a Jev review, and updated_at must keep meaning
@@ -175,7 +183,7 @@ class Event < ApplicationRecord
   # unreferenced the same way.
   def archive!(now: Time.current)
     with_lock do
-      next false if archived?
+      next false unless due_for_archiving?(now)
 
       update_columns(title: ARCHIVED_TITLE, archived_at: now)
       ActionText::RichText.upsert({ record_type: "Event", record_id: id, name: "body", body: ARCHIVED_DESCRIPTION },

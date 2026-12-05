@@ -56,6 +56,13 @@
 
 <section aria-labelledby="pending-work-heading" class="mb-4">
   <h2 id="pending-work-heading" class="h3">Pending work</h2>
+  <h3 class="h5">Events due for archiving</h3>
+  <% due_events = @report.events_due_for_archiving %>
+  <p>
+    <strong><%= pluralize(number_with_delimiter(due_events), "event") %></strong> took place, and were created, more than a year ago and are not archived yet<% if due_events.positive? %>,
+    about <%= pluralize((due_events / EventArchival::MAXIMUM_EVENTS_PER_RUN.to_f).ceil, "night") %> at <%= EventArchival::MAXIMUM_EVENTS_PER_RUN %> a night<% end %>.
+    <%= pluralize(number_with_delimiter(@report.archived_event_count), "event") %> archived so far.
+  </p>
   <h3 class="h5">Images due for deletion</h3>
   <% if (run = @report.counted_image_purge) %>
     <% due_blobs, due_bytes = run.counts.values_at("due_blobs", "due_bytes") %>

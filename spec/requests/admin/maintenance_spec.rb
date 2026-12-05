@@ -47,6 +47,23 @@ RSpec.describe 'Admin maintenance page', type: :request do
     expect(page_html.text.squish).to include('Release: unknown', "Rails #{Rails.version}")
   end
 
+  it 'shows event archiving: its runs and how many events are still due' do
+    freeze_time
+    create_list(:event, 3, date: 13.months.ago.to_date, created_at: 14.months.ago)
+    create(:event, date: 13.months.ago.to_date, created_at: 14.months.ago).archive!
+    MaintenanceRun.create!(task: 'events:archive', dry_run: false, started_at: 1.hour.ago, finished_at: 1.hour.ago + 3.seconds,
+      outcome: :succeeded, counts: { due_events: 4, archived_events: 1, archived_rsvps: 1_200, skipped_events: 0, failed_events: 0 })
+
+    get admin_maintenance_path, headers: dashboard_headers
+
+    task = page_html.at_css('#nightly-task-events-archive')
+    expect(task.text.squish).to include('Archives events a year after they took place, at most 500 a night')
+    expect(task.at_css('.run-summary').text.squish).to eq('Archived 1 of 4 due events (1,200 RSVPs).')
+    pending = page_html.at_css('section[aria-labelledby="pending-work-heading"]').text.squish
+    expect(pending).to include('3 events took place, and were created, more than a year ago and are not archived yet, about 1 night at 500 a night.',
+      '1 event archived so far.')
+  end
+
   it 'counts a dry run until the first real run, and says the last run was only a dry run' do
     freeze_time
     run(:succeeded, at: 2.hours.ago, dry_run: true, counts: purge_counts(due: { 'unattached_upload' => [ 120, 5_000_000 ] }))
@@ -209,7 +226,7 @@ RSpec.describe 'Admin maintenance page', type: :request do
 
     # Jev failing adds the count of unreviewed events, for its alert.
     expect(larger.queries).to eq(small.queries + 1), summary
-    expect(larger.queries).to be <= 18, summary
+    expect(larger.queries).to be <= 20, summary
     expect(larger.duration).to be < 500, summary
   end
 

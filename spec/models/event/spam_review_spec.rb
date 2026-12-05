@@ -78,8 +78,9 @@ RSpec.describe Event::SpamReview do
 
   it 'never sends archived events as examples' do
     stub_jev
-    create(:event, title: 'Moving sale', spam_source: 'cleared', spam_decided_at: 1.hour.ago).archive!
-    create(:event, :spam, title: 'Peptides coupon code', spam_decided_at: 1.hour.ago).archive!
+    past = { date: 13.months.ago.to_date, created_at: 14.months.ago }
+    create(:event, title: 'Moving sale', spam_source: 'cleared', spam_decided_at: 1.hour.ago, **past).archive!
+    create(:event, :spam, title: 'Peptides coupon code', spam_decided_at: 1.hour.ago, **past).archive!
 
     described_class.new(create(:event)).score
 
