@@ -73,7 +73,7 @@
       about <%= pluralize((total / ImageCleanup::MAXIMUM_BLOBS_PER_RUN.to_f).ceil, "night") %> at <%= ImageCleanup::MAXIMUM_BLOBS_PER_RUN %> a night<% end %>.
     </p>
     <div class="table-responsive">
-      <table class="table table-sm w-auto">
+      <table class="table table-sm table-striped table-hover">
         <thead>
           <tr><th scope="col">Reason</th><th scope="col" class="text-end">Images</th><th scope="col" class="text-end">Size</th></tr>
         </thead>
@@ -111,17 +111,25 @@
     <li>Last successful review: <%= status.last_succeeded_at ? admin_time_with_age(status.last_succeeded_at) : "never" %></li>
     <li>Last failure: <% if status.last_failed_at %><%= admin_time_with_age(status.last_failed_at) %>, <code><%= status.last_error %></code><% else %>never<% end %></li>
   </ul>
-  <% last_day, last_week = @report.events_created_by_spam_source(1.day), @report.events_created_by_spam_source(7.days) %>
+  <% created = @report.events_created_by_spam_source %>
   <div class="table-responsive">
-    <table class="table table-sm w-auto">
+    <table class="table table-sm table-striped table-hover">
       <thead>
-        <tr><th scope="col">Events created</th><th scope="col" class="text-end">Last 24 hours</th><th scope="col" class="text-end">Last 7 days</th></tr>
+        <tr>
+          <th scope="col">Events created</th>
+          <% created.each_key do |label| %><th scope="col" class="text-end"><%= label %></th><% end %>
+        </tr>
       </thead>
       <tbody>
-        <tr><th scope="row" class="fw-normal">All</th><td class="text-end"><%= last_day.values.sum %></td><td class="text-end"><%= last_week.values.sum %></td></tr>
-        <tr><th scope="row" class="fw-normal">Flagged as spam automatically (rules or Jev)</th><td class="text-end"><%= last_day.fetch("automatic", 0) %></td><td class="text-end"><%= last_week.fetch("automatic", 0) %></td></tr>
-        <tr><th scope="row" class="fw-normal">Marked as spam by you</th><td class="text-end"><%= last_day.fetch("operator", 0) %></td><td class="text-end"><%= last_week.fetch("operator", 0) %></td></tr>
-        <tr><th scope="row" class="fw-normal">Marked as not spam by you</th><td class="text-end"><%= last_day.fetch("cleared", 0) %></td><td class="text-end"><%= last_week.fetch("cleared", 0) %></td></tr>
+        <% [ [ "All", nil ], [ "Flagged as spam automatically (rules or Jev)", "automatic" ],
+             [ "Marked as spam by you", "operator" ], [ "Marked as not spam by you", "cleared" ] ].each do |label, source| %>
+          <tr>
+            <th scope="row" class="fw-normal"><%= label %></th>
+            <% created.each_value do |by_source| %>
+              <td class="text-end"><%= number_with_delimiter(source ? by_source.fetch(source, 0) : by_source.values.sum) %></td>
+            <% end %>
+          </tr>
+        <% end %>
       </tbody>
     </table>
   </div>
@@ -160,7 +168,7 @@
     <li>Database size: <%= number_to_human_size(@report.database_bytes) %></li>
   </ul>
   <div class="table-responsive">
-    <table class="table table-sm w-auto">
+    <table class="table table-sm table-striped table-hover">
       <caption class="visually-hidden">Largest tables</caption>
       <thead>
         <tr><th scope="col">Largest tables</th><th scope="col" class="text-end">Size</th><th scope="col" class="text-end">Rows</th></tr>

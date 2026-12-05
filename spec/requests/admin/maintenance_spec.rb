@@ -64,6 +64,28 @@ RSpec.describe 'Admin maintenance page', type: :request do
       '1 event archived so far.')
   end
 
+  it 'counts events created by spam source over a day, a week, 30 days and 12 months' do
+    freeze_time
+    { 2.hours.ago => nil, 3.days.ago => 'automatic', 20.days.ago => 'operator', 200.days.ago => 'cleared', 400.days.ago => nil }
+      .each do |created_at, spam_source|
+        event = create(:event, created_at:)
+        spam_at = created_at if %w[automatic operator].include?(spam_source)
+        event.update_columns(spam_source:, spam_at:)
+      end
+
+    get admin_maintenance_path, headers: dashboard_headers
+
+    table = page_html.at_css('section[aria-labelledby="health-heading"] table')
+    expect(table.css('thead th').map { it.text.squish })
+      .to eq([ 'Events created', 'Last 24 hours', 'Last 7 days', 'Last 30 days', 'Last 12 months' ])
+    expect(table.css('tbody tr').map { it.text.squish }).to eq([
+      'All 1 2 3 4',
+      'Flagged as spam automatically (rules or Jev) 0 1 1 1',
+      'Marked as spam by you 0 0 1 1',
+      'Marked as not spam by you 0 0 0 1'
+    ])
+  end
+
   it 'counts a dry run until the first real run, and says the last run was only a dry run' do
     freeze_time
     run(:succeeded, at: 2.hours.ago, dry_run: true, counts: purge_counts(due: { 'unattached_upload' => [ 120, 5_000_000 ] }))
