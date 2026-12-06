@@ -2,13 +2,14 @@
 
 # Enforced Content Security Policy. See the Securing Rails Applications Guide:
 # https://guides.rubyonrails.org/security.html#content-security-policy-header
-
-require_relative "../s3_bucket_origin"
-
+#
 # Direct uploads go to the bucket config/storage.yml names (S3_BUCKET or its
-# default); reading it from there keeps connect-src on that bucket.
+# default). The AWS SDK addresses a bucket whose name contains dots by path,
+# because the dots break the wildcard TLS certificate, and any other bucket by
+# its own host. spec/requests/security_headers_spec.rb checks this against the
+# SDK's real upload URL.
 s3_bucket = ActiveSupport::ConfigurationFile.parse(Rails.root.join("config/storage.yml")).dig("amazon", "bucket")
-s3_bucket_url = S3BucketOrigin.for(s3_bucket)
+s3_bucket_url = s3_bucket.include?(".") ? "https://s3.amazonaws.com/#{s3_bucket}/" : "https://#{s3_bucket}.s3.amazonaws.com/"
 
 Rails.application.configure do
   config.content_security_policy do |policy|
