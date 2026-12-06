@@ -22,7 +22,7 @@ S3 credentials.
 
 The event creation and RSVP flows need no environment configuration locally.
 Set both `ADMIN_USER` and `ADMIN_PASSWORD` to use the site-wide dashboard at
-`/admin/events`. The application does not send email.
+`/admin` (which opens `/admin/events`). The application does not send email.
 
 ## Product and access rules
 
@@ -207,16 +207,37 @@ a red alert when a nightly task's last run failed or was stopped, or when no
 run succeeded for 50 hours (for example, its cron entry was lost, or runs keep
 being killed mid-way). Honeybadger gets one notice per incident: from the
 first failing run, or from the first admin page view that finds a task
-overdue. While `images:purge` is the only nightly task, nothing else notices
-a missed or dropped cron: without a check-in, you only learn about it by
-opening an admin page.
+overdue. Each nightly task's run also checks the other task, so one dropped
+cron entry is reported the next night; if both stop, or the whole app is
+down, nothing in the app notices.
 
-Recommended: to be emailed when the task stops running, even when the whole
-app is down, create a check-in in Honeybadger (Check-Ins, schedule "every
-day", a grace period of a few hours) and set its id on Dokku:
-`dokku config:set easy-rsvp HONEYBADGER_CHECKIN_IMAGES_PURGE=<check-in id>`.
+Recommended: to be emailed even then, create one check-in per task in
+Honeybadger (Check-Ins, schedule "every day", a grace period of a few hours)
+and set their ids on Dokku:
+`dokku config:set easy-rsvp HONEYBADGER_CHECKIN_EVENTS_ARCHIVE=<id> HONEYBADGER_CHECKIN_IMAGES_PURGE=<id>`.
 Each successful real run then reports in; the Maintenance tab shows whether
-the variable is set. Bundler-audit, Brakeman, and Rails Omakase are
+each variable is set.
+
+A second `cron` entry runs `bin/rails events:archive` daily at 03:47 UTC, before
+the image cleanup. It archives events whose date and creation are both more than
+a year old: the title becomes "Archived event", the description a fixed
+sentence, and every guest name "Archived RSVP", while responses, dates, and spam
+state stay, so the admin statistics do not change. Embedded images are detached
+and deleted by the following `images:purge` runs (at most 50 images a night,
+shared with spam and orphan cleanup). Guests following an old link get a
+"This event has been archived" page (410 Gone); the organizer link shows only
+the yes/maybe/no counts. A run archives at most 500 events, one transaction
+each, and is recorded on the Maintenance tab, which also shows how many events
+are still due. Before archiving anything, the run checks every event its query
+picked against the rule again, in Ruby; if any is not due, it archives nothing
+and is recorded as stopped, which shows the red alert and notifies
+Honeybadger. An event whose organizer moved its date since is skipped. Preview
+a run with `dokku run easy-rsvp env DRY_RUN=1 bin/rails events:archive`. Events
+that fail mark the run failed; each is reported to Honeybadger by id and
+retried the next night. Archiving does not reach old database backups,
+Honeybadger, Scout, or server logs.
+
+Bundler-audit, Brakeman, and Rails Omakase are
 gates in `bin/ci`. Pull requests that change
 only Markdown files or files under `docs/` skip the expensive application checks.
 A documentation-only commit on `main` also skips the production deploy.

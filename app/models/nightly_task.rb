@@ -4,6 +4,8 @@
 # listed on the Maintenance page but never count here.
 class NightlyTask
   DESCRIPTIONS = {
+    "events:archive" => "Archives events a year after they took place, at most " \
+      "#{EventArchival::MAXIMUM_EVENTS_PER_RUN} a night (EventArchival).",
     "images:purge" => "Deletes images of expired spam and images no event uses, " \
       "at most #{ImageCleanup::MAXIMUM_BLOBS_PER_RUN} a night (ImageCleanup)."
   }.freeze

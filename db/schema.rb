@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -72,6 +72,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_100000) do
     t.boolean "spam_verdict_hidden", default: false, null: false
     t.bigint "public_number", default: -> { "((('x'::text || encode(gen_random_bytes(6), 'hex'::text)))::bit(48))::bigint" }, null: false
     t.string "legacy_hashid", default: ""
+    t.datetime "archived_at"
+    t.index ["archived_at"], name: "index_events_on_archived_at"
     t.index ["created_at"], name: "index_events_on_created_at"
     t.index ["legacy_hashid"], name: "index_events_on_legacy_hashid", unique: true, where: "((legacy_hashid)::text <> ''::text)"
     t.index ["public_number"], name: "index_events_on_public_number", unique: true

@@ -28,6 +28,8 @@ class Rsvp < ApplicationRecord
   # "zalgo" text). Longer runs draw a tower of accents over the guest list.
   MAXIMUM_STACKED_MARKS = 15
   STACKED_MARKS = /\p{M}{#{MAXIMUM_STACKED_MARKS + 1},}/
+  # Every guest's name once their event is archived (Event#archive!).
+  ARCHIVED_NAME = "Archived RSVP".freeze
 
   belongs_to :event
 

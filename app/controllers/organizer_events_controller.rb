@@ -22,6 +22,8 @@ class OrganizerEventsController < ApplicationController
   before_action :set_spam_verdict, only: %i[show edit update]
 
   def show
+    return render_archived_summary if @event.archived?
+
     remember_managed_event
     @rsvps = @event.rsvps.persisted.order(:created_at, :id)
   end
@@ -31,7 +33,12 @@ class OrganizerEventsController < ApplicationController
   end
 
   def update
-    if @event.update(event_params)
+    # Event#archive! holds this row lock while it replaces the text, so an
+    # edit sent while the event is archived cannot write it back.
+    updated = @event.with_lock { !@event.archived? && @event.update(event_params) }
+    return render_archived_event if @event.archived?
+
+    if updated
       redirect_to event_admin_path(@event, @event.admin_token), notice: "Your event was updated."
     else
       render :edit, status: :unprocessable_content
@@ -55,7 +62,15 @@ class OrganizerEventsController < ApplicationController
     @event = Event.where(admin_token: params[:admin_token]).find_by_link_id!(link_id)
     # Admin previews are read-only: they never unlock edits or deletion.
     preview = request.get? && admin_preview?
-    render_removed_event if @event.spam_locked? && !preview
+    return render_removed_event if @event.spam_locked? && !preview
+
+    # Its organizer can still see what the event collected, and change nothing.
+    render_archived_event if @event.archived? && action_name != "show"
+  end
+
+  def render_archived_summary
+    @response_counts = @event.rsvps.group(:response).count
+    render :archived
   end
 
   # Read before an update changes the text, so a failed edit still shows the

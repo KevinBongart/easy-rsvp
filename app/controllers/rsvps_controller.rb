@@ -20,7 +20,12 @@ class RsvpsController < ApplicationController
     response = Rsvp::RESPONSES.find { |r| r == params[:commit].downcase.to_sym }
     @rsvp = @event.rsvps.new(rsvp_params.merge(response: response))
 
-    if @rsvp.save
+    # Event#archive! renames every guest under this row lock, so an RSVP saved
+    # while the event is being archived cannot keep a real name.
+    saved = @event.with_lock { !@event.archived? && @rsvp.save }
+    return render_archived_event if @event.archived?
+
+    if saved
       OwnedRsvps.remember(session, @rsvp)
 
       redirect_to @event, notice: "Thank you for responding!"
@@ -45,6 +50,7 @@ class RsvpsController < ApplicationController
 
   def set_event
     @event = Event.find_by_link_id!(event_link_id_from_param(params[:event_id]))
+    return render_archived_event if @event.archived?
     return render_removed_event if removed_for_this_browser?(@event)
 
     raise ActiveRecord::RecordNotFound unless @event.published?

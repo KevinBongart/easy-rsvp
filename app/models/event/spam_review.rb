@@ -140,8 +140,9 @@ class Event::SpamReview
     text
   end
 
+  # Archived events no longer have their own text to show (Event#archive!).
   def examples(scope)
-    scope.where.not(spam_decided_at: nil).where.not(id: event.id)
+    scope.where.not(spam_decided_at: nil).where.not(id: event.id).where(archived_at: nil)
          .order(spam_decided_at: :desc, id: :desc).limit(EXAMPLES_PER_KIND)
          .includes(:rich_text_body).map do |example_event|
       example = self.class.new(example_event).page

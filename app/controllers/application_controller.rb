@@ -42,4 +42,12 @@ class ApplicationController < ActionController::Base
     prevent_search_indexing
     render "events/removed", status: :gone, formats: :html, content_type: "text/html"
   end
+
+  # An archived event (Event#archive!) keeps only its statistics. Gone for
+  # good, like removed spam: guests following an old link get a short
+  # explanation, and the calendar file and RSVPs are gone too.
+  def render_archived_event
+    prevent_search_indexing
+    render "events/archived", status: :gone, formats: :html, content_type: "text/html"
+  end
 end
