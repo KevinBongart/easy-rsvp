@@ -8,6 +8,8 @@ ENV['ADMIN_PASSWORD'] = 'spec-password'
 ENV['AWS_EC2_METADATA_DISABLED'] = 'true'
 ENV['S3_ACCESS_KEY_ID'] = 'test-access-key'
 ENV['S3_SECRET_ACCESS_KEY'] = 'test-secret-key'
+# Blank, so storage.yml uses its default bucket. Dotenv never overwrites a set key.
+ENV['S3_BUCKET'] = ''
 ENV['SCOUT_MONITOR'] = 'false'
 require 'webmock/rspec'
 WebMock.disable_net_connect!(allow_localhost: true)
