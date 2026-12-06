@@ -28,11 +28,16 @@ module Admin::MaintenanceHelper
   end
 
   # Example: "Archived 500 of 4,813 due events (4,102 RSVPs). 1 event failed
-  # and is retried next night."
+  # and is retried next night." "Archived none of 2 due events." when every
+  # due event failed or was skipped.
   def event_archival_summary(counts, dry_run: false)
     archived, due = counts.values_at("archived_events", "due_events")
-    sentences = [ archived.zero? ? "Nothing to archive." : "#{dry_run ? 'Would archive' : 'Archived'} #{number_with_delimiter(archived)} " \
-      "of #{pluralize(number_with_delimiter(due), 'due event')} (#{pluralize(number_with_delimiter(counts['archived_rsvps']), 'RSVP')})." ]
+    verb, due_events = (dry_run ? "Would archive" : "Archived"), pluralize(number_with_delimiter(due), "due event")
+    outcome = if due.zero? then "Nothing to archive."
+    elsif archived.zero? then "#{verb} none of #{due_events}."
+    else "#{verb} #{number_with_delimiter(archived)} of #{due_events} (#{pluralize(number_with_delimiter(counts['archived_rsvps']), 'RSVP')})."
+    end
+    sentences = [ outcome ]
     if counts["skipped_events"].to_i.positive?
       sentences << "Skipped #{pluralize(counts['skipped_events'], 'event')} no longer due."
     end

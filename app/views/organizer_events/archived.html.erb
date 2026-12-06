@@ -3,9 +3,9 @@
 <h1>This event has been archived</h1>
 
 <p>
-  Your event took place on <%= @event.date.to_fs(:week_day_and_date) %>.
+  Your event <%= @event.date.past? ? "took place" : "was set" %> on <%= @event.date.to_fs(:week_day_and_date) %>.
   Easy RSVP removes an event's details and guest names a year after it takes place,
-  so there is nothing left to edit or share.
+  or five years after it was created, so there is nothing left to edit or share.
 </p>
 
 <h2>RSVPs</h2>

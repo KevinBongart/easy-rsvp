@@ -60,7 +60,8 @@ RSpec.describe 'Admin maintenance page', type: :request do
     expect(task.text.squish).to include('Archives events a year after they took place, at most 500 a night')
     expect(task.at_css('.run-summary').text.squish).to eq('Archived 1 of 4 due events (1,200 RSVPs).')
     pending = page_html.at_css('section[aria-labelledby="pending-work-heading"]').text.squish
-    expect(pending).to include('3 events took place, and were created, more than a year ago and are not archived yet, about 1 night at 500 a night.',
+    expect(pending).to include('3 events took place, and were created, more than a year ago (or were created more than 5 years ago) and are not archived yet, ' \
+      'about 1 night at 500 a night.',
       '1 event archived so far.')
   end
 

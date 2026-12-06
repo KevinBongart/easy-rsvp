@@ -149,9 +149,12 @@ asset-compilation, and RSpec checks.
   `concurrency_policy: forbid`): events are kept with their statistics but lose
   their personal content a year after they took place.
   - Due (`Event.due_for_archiving`): `date` and `created_at` both more than
-    `ARCHIVE_AFTER` (1 year) ago, not yet archived. `date` is never null; the
-    creation time also counts because organizers mistype years (events dated
-    year 1 or 2023 years before their creation exist). Spam is archived too.
+    `ARCHIVE_AFTER` (1 year) ago, or `created_at` more than
+    `ARCHIVE_ANY_DATE_AFTER` (5 years) ago whatever the date (a backstop for
+    dates mistyped far in the future, such as 2206; none on the 2026-11-24
+    copy), not yet archived. `date` is never null; the creation time also
+    counts because organizers mistype years (events dated year 1 or 2023
+    years before their creation exist). Spam is archived too.
   - `archive!` sets `archived_at` and replaces the title with
     `Event::ARCHIVED_TITLE` ("Archived event", so the URL slug is
     `archived-event`), the description with `ARCHIVED_DESCRIPTION` (created
@@ -173,7 +176,9 @@ asset-compilation, and RSpec checks.
   - Pages: public page, calendar, and public RSVP routes answer
     `410 Gone` with `events/archived` (noindex), for guests and admin
     previews alike. The organizer page (token still required) shows a
-    read-only summary: the date and yes/maybe/no counts, no names, no forms;
+    read-only summary: the date ("took place" only when it is past, as
+    the 5-year backstop archives events dated in the future) and
+    yes/maybe/no counts, no names, no forms;
     every organizer change answers the same `410`. Operator-marked spam keeps
     its removed page for the organizer. `RsvpsController#create` saves under
     the event's row lock and re-checks `archived?`, so an RSVP sent while the
@@ -191,7 +196,9 @@ asset-compilation, and RSpec checks.
     `archive!` checks it again under its row lock and returns false (counted
     as skipped) when the organizer moved the date since. `DRY_RUN=1` runs the
     same transactions and rolls each back. A failing event is reported with
-    `Rails.error.report` (event id only), skipped, and fails the run. On the 2026-11-24 production copy, 4,813 events (42,953 RSVPs)
+    `Rails.error.report` as an `EventArchival::Failure` carrying only the
+    event id and the exception class (the original message can quote SQL
+    values or content), skipped, and fails the run. On the 2026-11-24 production copy, 4,813 events (42,953 RSVPs)
     were due at a 2026-12-04 cutover, and about 280 a month become due after.
   - Outside the database: S3 objects go with `images:purge`; Honeybadger,
     Scout, and server logs keep whatever they captured for their own retention

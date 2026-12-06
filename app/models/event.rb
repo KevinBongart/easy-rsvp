@@ -27,10 +27,14 @@ class Event < ApplicationRecord
   SPAM_IMAGE_RETENTION = 30.days
   # Events are archived this long after they took place (see #archive!).
   ARCHIVE_AFTER = 1.year
+  # Events created this long ago are archived whatever their date: one dated
+  # far in the future by mistake (year 2206) would otherwise keep its guest
+  # names forever. None matched on the 2026-11-24 production copy.
+  ARCHIVE_ANY_DATE_AFTER = 5.years
   # What an archived event shows instead of its own text. Never blank: the
   # title also makes the URL slug ("archived-event").
   ARCHIVED_TITLE = "Archived event".freeze
-  ARCHIVED_DESCRIPTION = "<div>This event took place more than a year ago. Its details and guest names have been removed.</div>".freeze
+  ARCHIVED_DESCRIPTION = "<div>This event has been archived. Its details and guest names have been removed.</div>".freeze
 
   has_many :rsvps, dependent: :destroy
   has_rich_text :body
@@ -66,12 +70,14 @@ class Event < ApplicationRecord
 
   scope :spam, -> { where.not(spam_at: nil) }
   scope :not_spam, -> { where(spam_at: nil) }
-  # Took place, and was created, more than ARCHIVE_AFTER ago. The creation
-  # time also counts because organizers mistype years: an event created last
-  # week for 0001-12-31 is still upcoming. Spam is archived like any event.
+  # Took place, and was created, more than ARCHIVE_AFTER ago, or was created
+  # more than ARCHIVE_ANY_DATE_AFTER ago. The creation time also counts
+  # because organizers mistype years: an event created last week for
+  # 0001-12-31 is still upcoming. Spam is archived like any event.
   scope :due_for_archiving, ->(now) do
     cutoff = now - ARCHIVE_AFTER
-    where(archived_at: nil, date: ...cutoff.to_date, created_at: ...cutoff)
+    where(archived_at: nil, created_at: ...cutoff)
+      .and(where(date: ...cutoff.to_date).or(where(created_at: ...(now - ARCHIVE_ANY_DATE_AFTER))))
   end
   # Not flagged, not decided by an admin, and never scored by Jev.
   scope :without_spam_review, -> { where(spam_source: nil, spam_score: nil) }
@@ -164,7 +170,7 @@ class Event < ApplicationRecord
   # picked against it before archiving any, and archive! again under its lock.
   def due_for_archiving?(now)
     cutoff = now - ARCHIVE_AFTER
-    !archived? && date < cutoff.to_date && created_at < cutoff
+    !archived? && created_at < cutoff && (date < cutoff.to_date || created_at < now - ARCHIVE_ANY_DATE_AFTER)
   end
 
   # Replaces everything the organizer and guests wrote with fixed text and

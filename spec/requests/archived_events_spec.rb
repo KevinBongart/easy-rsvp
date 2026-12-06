@@ -57,9 +57,20 @@ RSpec.describe 'Archived events', type: :request do
     expect(response.headers['X-Robots-Tag']).to eq('noindex, nofollow')
     page = Nokogiri::HTML(response.body)
     expect(page.at_css('h1').text).to eq('This event has been archived')
+    expect(page.at_css('p').text.squish).to start_with("Your event took place on #{event.date.to_fs(:week_day_and_date)}.")
     expect(page.css('li').map { it.text.squish }).to eq([ 'Yes: 1', 'Maybe: 1', 'No: 0' ])
     expect(response.body).not_to include('Archived RSVP', 'Edit event', event.admin_token, 'Unpublish')
     expect(page.css('form')).to be_empty
+  end
+
+  it 'does not tell its organizer that an event dated in the future took place' do
+    far_future = create(:event, date: Date.new(2206, 1, 1), created_at: 6.years.ago).tap(&:archive!)
+
+    get event_admin_path(far_future, far_future.admin_token)
+
+    paragraph = Nokogiri::HTML(response.body).at_css('p').text.squish
+    expect(paragraph).to start_with("Your event was set on #{far_future.date.to_fs(:week_day_and_date)}.")
+    expect(paragraph).to include('or five years after it was created')
   end
 
   it 'refuses every organizer change' do
