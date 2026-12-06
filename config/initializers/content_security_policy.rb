@@ -3,10 +3,13 @@
 # Enforced Content Security Policy. See the Securing Rails Applications Guide:
 # https://guides.rubyonrails.org/security.html#content-security-policy-header
 #
-# Production stores Active Storage files in the www.easy-rsvp.com S3 bucket
-# (config/storage.yml). The bucket name contains dots, so the AWS SDK issues
-# path-style URLs: https://s3.amazonaws.com/www.easy-rsvp.com/<key>.
-s3_bucket_url = "https://s3.amazonaws.com/www.easy-rsvp.com/"
+# Direct uploads go to the bucket config/storage.yml names (S3_BUCKET or its
+# default). The AWS SDK addresses a bucket whose name contains dots by path,
+# because the dots break the wildcard TLS certificate, and any other bucket by
+# its own host. spec/requests/security_headers_spec.rb checks this against the
+# SDK's real upload URL.
+s3_bucket = ActiveSupport::ConfigurationFile.parse(Rails.root.join("config/storage.yml")).dig("amazon", "bucket")
+s3_bucket_url = s3_bucket.include?(".") ? "https://s3.amazonaws.com/#{s3_bucket}/" : "https://#{s3_bucket}.s3.amazonaws.com/"
 
 Rails.application.configure do
   config.content_security_policy do |policy|
