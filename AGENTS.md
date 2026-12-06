@@ -79,7 +79,7 @@ Verified against the repository on 2026-09-18; the version files remain authorit
 | Database | PostgreSQL 18 in CI (`cimg/postgres:18.7`); production moves from 15.1 per `docs/POSTGRESQL_UPGRADE.md`; `events_development`, `events_test`, `events_production` |
 | UI | ERB, Simple Form, Bootstrap 5.3.8 |
 | Assets | Propshaft, dartsass-rails, jsbundling-rails/esbuild, Turbo, Stimulus, Action Text/Trix 2.1.19; browser packages locked with npm |
-| Storage | Active Storage; disk in development/test, S3 in production |
+| Storage | Active Storage; disk in development/test, S3 in production. Pages link files through the app (`resolve_model_to_route = :rails_storage_proxy`), which sends them from the private bucket |
 | Mail | No application email feature; Action Mailer is not loaded |
 | Tests | RSpec, FactoryBot, WebMock; Rack Test by default, Selenium/headless Firefox for `js: true` system specs |
 | CI/deploy | CircleCI; Dokku app `easy-rsvp`, server configured through `DOKKU_HOST` |
@@ -250,8 +250,9 @@ asset-compilation, and RSpec checks.
   `operator`-marked events: those answer 404, in the same single indexed query.
   Images of `automatic` and cleared events, blobs also attached elsewhere,
   unattached direct uploads, legacy `ImageUpload` blobs, and admin preview
-  sessions are still served. Files on S3 are reached through 5-minute signed
-  URLs, so a mark takes effect within minutes. Legacy `ImageUpload` images
+  sessions are still served. Pages link files through the app's proxy routes,
+  so a mark takes effect on the next request; Rails marks proxied files
+  cacheable forever, so a browser that already loaded an image keeps its copy. Legacy `ImageUpload` images
   predate the spam wave (that uploader was removed in September 2026) and are
   never hidden.
 - Image cleanup (`ImageCleanup`, `bin/rails images:purge`, daily Dokku cron in
