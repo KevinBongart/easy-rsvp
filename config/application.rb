@@ -45,6 +45,10 @@ module EasyRsvp
     # config.time_zone = "Central Time (US & Canada)"
     # config.eager_load_paths << Rails.root.join("extras")
 
+    # Files are sent by the app from the private bucket, so pages link to
+    # /rails/active_storage/.../proxy/... on our own domain and never to S3.
+    config.active_storage.resolve_model_to_route = :rails_storage_proxy
+
     # Don't generate system test files.
     config.generators.system_tests = nil
   end
