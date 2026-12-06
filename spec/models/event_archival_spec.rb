@@ -30,6 +30,17 @@ RSpec.describe EventArchival do
       expect(Event.due_for_archiving(now + 1.year)).not_to include(already_archived)
     end
 
+    it 'selects events created more than five years ago whatever their date, as Event#due_for_archiving? does' do
+      far_future = past_event(took_place: Date.new(2206, 1, 1), created: 5.years.ago - 1.day)
+      recent_far_future = past_event(took_place: Date.new(2206, 1, 1), created: 5.years.ago + 1.day)
+
+      expect(Event.due_for_archiving(now)).to contain_exactly(far_future)
+      expect(far_future).to be_due_for_archiving(now)
+      expect(recent_far_future).not_to be_due_for_archiving(now)
+      expect(described_class.run(now:)).to have_attributes(due_events: 1, archived_events: 1)
+      expect(far_future.reload).to be_archived
+    end
+
     it 'includes spam' do
       spam = past_event(spam_at: 13.months.ago, spam_source: 'operator')
 
@@ -47,7 +58,7 @@ RSpec.describe EventArchival do
       event = Event.find(event.id)
       expect(event).to have_attributes(title: 'Archived event', archived_at: be_within(1.second).of(now), show_rsvp_names: false)
       expect(event.to_param).to end_with('-archived-event')
-      expect(event.body.to_plain_text).to eq('This event took place more than a year ago. Its details and guest names have been removed.')
+      expect(event.body.to_plain_text).to eq('This event has been archived. Its details and guest names have been removed.')
       expect(event.rsvps.pluck(:name).uniq).to eq([ 'Archived RSVP' ])
       expect(event.rsvps.group(:response).count).to eq('yes' => 2, 'maybe' => 1, 'no' => 1)
     end
@@ -57,7 +68,7 @@ RSpec.describe EventArchival do
 
       event.archive!(now:)
 
-      expect(event.reload.body.to_plain_text).to start_with('This event took place more than a year ago.')
+      expect(event.reload.body.to_plain_text).to start_with('This event has been archived.')
     end
 
     it 'deletes the legacy description kept for review' do
@@ -180,10 +191,10 @@ RSpec.describe EventArchival do
     expect(event.rsvps.pluck(:name)).to eq([ 'Jane Doe' ])
   end
 
-  it 'reports an event that fails to Honeybadger by id and archives the others' do
+  it 'reports an event that fails to Honeybadger by id and exception class only, and archives the others' do
     failing, fine = past_event, past_event
     allow_any_instance_of(Event).to receive(:archive!).and_wrap_original do |original, **options|
-      raise ActiveRecord::StatementInvalid, 'boom' if original.receiver.id == failing.id
+      raise ActiveRecord::StatementInvalid, "PG::Error: value 'Jane Doe' is invalid" if original.receiver.id == failing.id
 
       original.call(**options)
     end
@@ -193,7 +204,12 @@ RSpec.describe EventArchival do
 
     expect(result).to have_attributes(archived_events: 1, failed_events: 1)
     expect(result).not_to be_success
-    expect(Rails.error).to have_received(:report).with(instance_of(ActiveRecord::StatementInvalid), handled: true, context: { event_id: failing.id })
+    expect(Rails.error).to have_received(:report).once.with(
+      an_instance_of(EventArchival::Failure).and(have_attributes(
+        message: "event #{failing.id} could not be archived: ActiveRecord::StatementInvalid", cause: nil, backtrace: be_present
+      )),
+      handled: true, context: { event_id: failing.id }
+    )
     expect(fine.reload).to be_archived
     expect(failing.reload).not_to be_archived
   end

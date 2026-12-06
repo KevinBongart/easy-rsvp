@@ -14,6 +14,11 @@ class EventArchival
   # Honeybadger show what the run did the next morning.
   MAXIMUM_EVENTS_PER_RUN = 500
 
+  # Reported to Honeybadger instead of the exception an event raised, whose
+  # message can quote SQL values or event content. It carries the event id
+  # and the exception class, and the original backtrace, which holds none.
+  class Failure < StandardError; end
+
   Result = Data.define(:dry_run, :due_events, :archived_events, :archived_rsvps, :skipped_events, :failed_events) do
     def to_s
       [ "events:archive", ("dry_run" if dry_run), *to_h.except(:dry_run).map { |name, value| "#{name}=#{value}" } ].compact.join(" ")
@@ -67,6 +72,8 @@ class EventArchival
     end
   rescue StandardError => e
     @failed_events += 1
-    Rails.error.report(e, handled: true, context: { event_id: event.id })
+    failure = Failure.new("event #{event.id} could not be archived: #{e.class.name}")
+    failure.set_backtrace(e.backtrace)
+    Rails.error.report(failure, handled: true, context: { event_id: event.id })
   end
 end

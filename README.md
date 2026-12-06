@@ -220,7 +220,8 @@ each variable is set.
 
 A second `cron` entry runs `bin/rails events:archive` daily at 03:47 UTC, before
 the image cleanup. It archives events whose date and creation are both more than
-a year old: the title becomes "Archived event", the description a fixed
+a year old, and any event created more than five years ago whatever its date
+(a backstop for dates mistyped far in the future): the title becomes "Archived event", the description a fixed
 sentence, and every guest name "Archived RSVP", while responses, dates, and spam
 state stay, so the admin statistics do not change. Embedded images are detached
 and deleted by the following `images:purge` runs (at most 50 images a night,
@@ -234,7 +235,7 @@ and is recorded as stopped, which shows the red alert and notifies
 Honeybadger. An event whose organizer moved its date since is skipped. Preview
 a run with `dokku run easy-rsvp env DRY_RUN=1 bin/rails events:archive`. Events
 that fail mark the run failed; each is reported to Honeybadger by id and
-retried the next night. Archiving does not reach old database backups,
+exception class only, never the exception's message, and retried the next night. Archiving does not reach old database backups,
 Honeybadger, Scout, or server logs.
 
 Bundler-audit, Brakeman, and Rails Omakase are
