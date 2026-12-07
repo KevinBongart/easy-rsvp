@@ -6,28 +6,25 @@ RSpec.describe 'Active Storage configuration' do
     ActiveSupport::ConfigurationFile.parse(Rails.root.join('config/storage.yml')).dig('amazon', 'bucket')
   end
 
-  def in_production
-    allow(Rails).to receive(:env).and_return(ActiveSupport::EnvironmentInquirer.new('production'))
-  end
-
   it 'stores production files in the bucket S3_BUCKET names' do
-    in_production
     stub_const('ENV', ENV.to_h.merge('S3_BUCKET' => 'another-bucket'))
 
     expect(amazon_bucket).to eq('another-bucket')
   end
 
-  it 'refuses to configure production storage while S3_BUCKET is unset or blank' do
-    in_production
+  it 'refuses to boot production while S3_BUCKET is unset or blank' do
+    [ nil, '', ' ' ].each do |bucket|
+      env = { 'RAILS_ENV' => 'production', 'SECRET_KEY_BASE_DUMMY' => '1', 'ADMIN_USER' => 'spec-admin',
+              'ADMIN_PASSWORD' => 'spec-password', 'AWS_EC2_METADATA_DISABLED' => 'true', 'S3_BUCKET' => bucket }
+      _stdout, stderr, status = Open3.capture3(env, 'bundle', 'exec', 'ruby', '-e', "require_relative 'config/environment'",
+                                               chdir: Rails.root.to_s, unsetenv_others: false)
 
-    stub_const('ENV', ENV.to_h.except('S3_BUCKET'))
-    expect { amazon_bucket }.to raise_error(RuntimeError, 'S3_BUCKET must name the production Active Storage bucket')
-
-    stub_const('ENV', ENV.to_h.merge('S3_BUCKET' => ' '))
-    expect { amazon_bucket }.to raise_error(RuntimeError, 'S3_BUCKET must name the production Active Storage bucket')
+      expect(status.success?).to be(false)
+      expect(stderr).to include('S3_BUCKET is missing or blank')
+    end
   end
 
-  it 'needs no bucket outside production, which stores files on disk' do
+  it 'names no bucket of its own' do
     stub_const('ENV', ENV.to_h.except('S3_BUCKET'))
 
     expect(amazon_bucket).to be_nil
