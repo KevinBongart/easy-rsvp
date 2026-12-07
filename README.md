@@ -63,7 +63,7 @@ the deployment environment in production.
 | --- | --- |
 | `ADMIN_USER`, `ADMIN_PASSWORD` | Both are required to open the site-wide dashboard. |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Production Active Storage access; development and tests use disk. |
-| `S3_BUCKET` | Optional production Active Storage bucket; blank keeps `www.easy-rsvp.com`. Direct uploads and the Content Security Policy follow it. |
+| `S3_BUCKET` | Required in production: the Active Storage bucket, with no default. Production refuses to boot (and to precompile assets) while it is unset or blank. Direct uploads and the Content Security Policy follow it. Development and tests use disk and don't need it. |
 | `HONEYBADGER_API_KEY` | Production exception reports and postdeploy markers. |
 | `DOKKU_HOST` | CircleCI deploys and the guarded production database tasks. |
 | `DOKKU_PG_SERVICE` | Production database backup/import tasks only. |

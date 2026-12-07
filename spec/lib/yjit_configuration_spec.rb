@@ -13,10 +13,13 @@ RSpec.describe 'YJIT configuration' do
       {
         'RAILS_ENV' => 'production',
         'RAILS_YJIT' => yjit_value,
+        'ADMIN_USER' => 'spec-admin',
+        'ADMIN_PASSWORD' => 'spec-password',
         'SECRET_KEY_BASE_DUMMY' => '1',
         'AWS_EC2_METADATA_DISABLED' => 'true',
         'S3_ACCESS_KEY_ID' => 'test-access-key',
         'S3_SECRET_ACCESS_KEY' => 'test-secret-key',
+        'S3_BUCKET' => 'easy-rsvp-spec-bucket',
         'SCOUT_MONITOR' => 'false'
       },
       'bundle', 'exec', 'ruby', '-e', script, chdir: File.expand_path('../..', __dir__)

@@ -79,7 +79,7 @@ Verified against the repository on 2026-09-18; the version files remain authorit
 | Database | PostgreSQL 18 in CI (`cimg/postgres:18.7`); production moves from 15.1 per `docs/POSTGRESQL_UPGRADE.md`; `events_development`, `events_test`, `events_production` |
 | UI | ERB, Simple Form, Bootstrap 5.3.8 |
 | Assets | Propshaft, dartsass-rails, jsbundling-rails/esbuild, Turbo, Stimulus, Action Text/Trix 2.1.19; browser packages locked with npm |
-| Storage | Active Storage; disk in development/test, S3 in production. Pages link files through the app (`resolve_model_to_route = :rails_storage_proxy`), which sends them from the private bucket |
+| Storage | Active Storage; disk in development/test, S3 in production. Production files live in the bucket `S3_BUCKET` names (the private `easy-rsvp-production-106715214549-us-east-1-an`, set on Dokku). `config/storage.yml` has no default: production refuses to boot while `S3_BUCKET` is unset or blank. The bucket is never public: pages link files through the app (`resolve_model_to_route = :rails_storage_proxy`), which sends them itself |
 | Mail | No application email feature; Action Mailer is not loaded |
 | Tests | RSpec, FactoryBot, WebMock; Rack Test by default, Selenium/headless Firefox for `js: true` system specs |
 | CI/deploy | CircleCI; Dokku app `easy-rsvp`, server configured through `DOKKU_HOST` |
@@ -468,7 +468,8 @@ asset-compilation, and RSpec checks.
   attributes stay allowed because Trix reads them to keep pasted formatting.
   Images allow `https:` because descriptions hotlink remote images (19
   legitimate events on the 2026-11 copy) and Trix keeps pasted ones; direct
-  uploads may connect only to the configured bucket's origin (`S3_BUCKET`).
+  uploads may connect only to the origin of the bucket `S3_BUCKET` names
+  (none in development and test when it is unset).
   `spec/system/content_security_policy_spec.rb` records every violation in
   Firefox through a WebDriver BiDi preload script and fails on any.
 - `OrganizerEventsController`: organizer display, editing, deletion, publication.

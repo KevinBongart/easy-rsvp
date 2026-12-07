@@ -21,7 +21,11 @@ Rails.application.configure do
   # Enable serving of images, stylesheets, and JavaScripts from an asset server.
   # config.asset_host = "http://assets.example.com"
 
-  # Store uploaded files on the local file system (see config/storage.yml for options).
+  # Store uploaded files in the S3 bucket S3_BUCKET names. config/storage.yml
+  # has no default bucket, so a missing or blank S3_BUCKET stops the boot here
+  # rather than sending files somewhere unintended.
+  raise "S3_BUCKET is missing or blank. Set it to the Active Storage bucket; production has no default bucket." if ENV["S3_BUCKET"].blank?
+
   config.active_storage.service = :amazon
 
   # Assume all access to the app is happening through a SSL-terminating reverse proxy.

@@ -6,11 +6,14 @@ local:
   service: Disk
   root: <%= Rails.root.join("storage") %>
 
-# Production reads the keys and the bucket from the Dokku config: S3_ACCESS_KEY_ID,
-# S3_SECRET_ACCESS_KEY and S3_BUCKET. A blank S3_BUCKET keeps the original bucket.
+# Production reads the keys and the bucket from the Dokku config
+# (S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY and S3_BUCKET). There is no default
+# bucket: config/environments/production.rb refuses to boot while S3_BUCKET is
+# unset or blank. Development and test store files on disk and don't need it. The bucket is never public:
+# the app sends each file itself (config/application.rb).
 amazon:
   service: S3
   access_key_id: <%= ENV['S3_ACCESS_KEY_ID'] %>
   secret_access_key: <%= ENV['S3_SECRET_ACCESS_KEY'] %>
   region: us-east-1
-  bucket: <%= ENV['S3_BUCKET'].presence || 'www.easy-rsvp.com' %>
+  bucket: <%= ENV['S3_BUCKET'] %>
