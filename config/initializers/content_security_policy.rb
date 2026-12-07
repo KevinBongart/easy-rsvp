@@ -24,7 +24,7 @@ Rails.application.configure do
     # admin sparklines position their hit areas with them. Action Text strips
     # style attributes from rendered descriptions.
     policy.style_src_attr :unsafe_inline
-    # Images: our own files and Active Storage redirects to S3, data: icons in
+    # Images: our own files (Active Storage sends them through the app), data: icons in
     # Bootstrap and Trix stylesheets, blob: previews of uploads in the editor,
     # and https: images hotlinked in existing descriptions or pasted from other
     # sites, which Action Text renders as remote images.

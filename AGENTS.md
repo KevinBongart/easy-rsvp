@@ -468,7 +468,8 @@ asset-compilation, and RSpec checks.
   attributes stay allowed because Trix reads them to keep pasted formatting.
   Images allow `https:` because descriptions hotlink remote images (19
   legitimate events on the 2026-11 copy) and Trix keeps pasted ones; direct
-  uploads may connect only to the configured bucket's origin (`S3_BUCKET`).
+  uploads may connect only to the configured bucket's origin (the private
+  bucket, or `S3_BUCKET` when set).
   `spec/system/content_security_policy_spec.rb` records every violation in
   Firefox through a WebDriver BiDi preload script and fails on any.
 - `OrganizerEventsController`: organizer display, editing, deletion, publication.
