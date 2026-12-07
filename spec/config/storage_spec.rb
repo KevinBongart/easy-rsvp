@@ -7,22 +7,23 @@ RSpec.describe 'Active Storage configuration' do
   end
 
   it 'stores production files in the bucket S3_BUCKET names' do
-    stub_const('ENV', ENV.to_h.merge('S3_BUCKET' => 'easy-rsvp-production-106715214549-us-east-1-an'))
+    stub_const('ENV', ENV.to_h.merge('S3_BUCKET' => 'another-bucket'))
 
+    expect(amazon_bucket).to eq('another-bucket')
+  end
+
+  it 'uses the private production bucket while S3_BUCKET is unset or blank' do
+    stub_const('ENV', ENV.to_h.except('S3_BUCKET'))
+    expect(amazon_bucket).to eq('easy-rsvp-production-106715214549-us-east-1-an')
+
+    stub_const('ENV', ENV.to_h.merge('S3_BUCKET' => ''))
     expect(amazon_bucket).to eq('easy-rsvp-production-106715214549-us-east-1-an')
   end
 
-  it 'keeps the original bucket while S3_BUCKET is unset or blank' do
-    stub_const('ENV', ENV.to_h.except('S3_BUCKET'))
-    expect(amazon_bucket).to eq('www.easy-rsvp.com')
-
-    stub_const('ENV', ENV.to_h.merge('S3_BUCKET' => ''))
-    expect(amazon_bucket).to eq('www.easy-rsvp.com')
-  end
-
   # The policy is built once at boot, so a bucket other than the default needs
-  # its own process. spec/requests/security_headers_spec.rb covers the default.
-  it 'allows direct uploads to a bucket without dots once S3_BUCKET names one' do
+  # its own process. spec/requests/security_headers_spec.rb covers the default,
+  # which has no dots; this covers a dotted name, which the SDK addresses by path.
+  it 'allows direct uploads to a bucket with dots once S3_BUCKET names one' do
     script = <<~'RUBY'
       require_relative 'config/environment'
       service = ActiveStorage::Service.configure(:amazon, ActiveSupport::ConfigurationFile.parse('config/storage.yml'))
@@ -32,7 +33,7 @@ RSpec.describe 'Active Storage configuration' do
                                                                  content_length: 1, checksum: 'checksum')
       )
     RUBY
-    bucket = 'easy-rsvp-production-106715214549-us-east-1-an'
+    bucket = 'uploads.example.com'
     stdout, stderr, status = Open3.capture3(
       { 'RAILS_ENV' => 'test', 'SCOUT_MONITOR' => 'false', 'AWS_EC2_METADATA_DISABLED' => 'true',
         'S3_ACCESS_KEY_ID' => 'synthetic', 'S3_SECRET_ACCESS_KEY' => 'synthetic', 'S3_BUCKET' => bucket },
@@ -42,7 +43,7 @@ RSpec.describe 'Active Storage configuration' do
     result = JSON.parse(stdout.lines.last)
 
     allowed = result['policy'][/connect-src ([^;]+)/, 1].split.grep(/\Ahttps:/)
-    expect(allowed).to eq([ "https://#{bucket}.s3.amazonaws.com/" ])
+    expect(allowed).to eq([ "https://s3.amazonaws.com/#{bucket}/" ])
     expect(result['upload_url']).to start_with(allowed.first)
   end
 end

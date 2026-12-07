@@ -19,7 +19,7 @@ RSpec.describe 'Browser security headers', type: :request do
       'style-src' => [ "'self'", "'nonce-#{nonce}'" ],
       'style-src-attr' => [ "'unsafe-inline'" ],
       'img-src' => [ "'self'", 'data:', 'blob:', 'https:' ],
-      'connect-src' => [ "'self'", 'https://s3.amazonaws.com/www.easy-rsvp.com/' ],
+      'connect-src' => [ "'self'", 'https://easy-rsvp-production-106715214549-us-east-1-an.s3.amazonaws.com/' ],
       'object-src' => [ "'none'" ],
       'base-uri' => [ "'self'" ],
       'form-action' => [ "'self'" ],
