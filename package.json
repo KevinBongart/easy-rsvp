@@ -6,7 +6,7 @@
     "@hotwired/turbo-rails": "8.0.23",
     "@rails/actiontext": "8.1.401",
     "bootstrap": "5.3.9",
-    "trix": "2.1.19"
+    "trix": "2.1.20"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
