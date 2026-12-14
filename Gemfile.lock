@@ -427,7 +427,7 @@ GEM
       prism (>= 1.2, < 2.0)
       rbs (>= 3, < 5)
     ruby-progressbar (1.13.0)
-    rubyzip (3.7.0)
+    rubyzip (3.7.1)
     sass-embedded (1.104.1-aarch64-linux-gnu)
       google-protobuf (~> 4.31)
     sass-embedded (1.104.1-aarch64-linux-musl)
@@ -447,7 +447,7 @@ GEM
     scout_apm (7.0.0)
       parser
     securerandom (0.4.1)
-    selenium-webdriver (4.54.0)
+    selenium-webdriver (4.55.0)
       base64 (~> 0.2)
       logger (~> 1.4)
       rubyzip (>= 1.2.2, < 4.0)
@@ -534,7 +534,7 @@ DEPENDENCIES
   rubocop-rails-omakase
   ruby-lsp
   scout_apm
-  selenium-webdriver (~> 4.54)
+  selenium-webdriver (~> 4.55)
   simple_form
   spring
   spring-watcher-listen
