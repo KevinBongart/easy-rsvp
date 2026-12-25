@@ -84,6 +84,7 @@ RSpec.describe ProductionDatabasePull do
   let(:runner) { FakeCommandRunner.new }
   let(:output) { StringIO.new }
   let(:disconnect) { instance_double(Proc, call: true) }
+  let(:sanitizer) { instance_double(DevelopmentDataSanitizer, validate_target!: nil, sanitize!: nil) }
   let(:database_config) do
     DatabaseConfig.new(
       adapter: "postgresql",
@@ -135,6 +136,7 @@ RSpec.describe ProductionDatabasePull do
       rails_command: "/app/bin/rails",
       backup_dir:,
       disconnect:,
+      sanitizer:,
       env: environment,
       input:,
       output:,
@@ -317,6 +319,7 @@ RSpec.describe ProductionDatabasePull do
       expect(commands).to include(a_collection_including("--dbname=events_development", plaintext))
       expect(commands.map { |command| File.basename(command.first) }).not_to include("ssh", "scp")
       expect(disconnect).to have_received(:call)
+      expect(sanitizer).to have_received(:sanitize!).once
       expect(result).to eq(backup_dir.join("easy-rsvp-development-before-20260821T120000Z-123.pgdump"))
       expect(backup_dir.children).to eq([ result ])
     end
@@ -354,7 +357,7 @@ RSpec.describe ProductionDatabasePull do
     expect(commands[1]).to eq([
       "scp", "--",
       "root@example.test:/tmp/easy-rsvp-production-20260821T120000Z-123.pgdump",
-      result.production_dump.to_s
+      runner.copied_dumps.first.to_s
     ])
     expect(commands[2]).to eq([
       "ssh", "root@example.test",
@@ -364,9 +367,63 @@ RSpec.describe ProductionDatabasePull do
       "pg_dump", "pg_restore", "dropdb", "createdb", "rails"
     )
     expect(disconnect).to have_received(:call)
-    expect(result.production_dump).to exist
-    expect(result.development_backup).to exist
-    expect(File.stat(result.production_dump).mode & 0o777).to eq(0o600)
+    expect(sanitizer).to have_received(:sanitize!).once
+    expect(backup_dir.children).to eq([ result ])
+    expect(result.basename.to_s).to start_with("easy-rsvp-development-before-")
+  end
+
+  it "sanitizes after replacing the database and before declaring it a development one" do
+    restored = nil
+    allow(sanitizer).to receive(:sanitize!) do
+      restored = runner.calls.map { |call| File.basename(call.fetch(:command).first) }
+    end
+
+    pull
+
+    expect(restored.last).to eq("pg_restore")
+    expect(restored).not_to include("rails")
+  end
+
+  # What the previous database is put back from, after any kind of failure.
+  def expect_development_restored
+    restores = runner.calls.map { |call| call.fetch(:command) }.select do |command|
+      command.any? { |argument| argument.start_with?("--dbname=") }
+    end
+    expect(restores.last.last).to include("development-before")
+    expect(output.string).to include("Previous development database restored")
+    expect(output.string).not_to include("refreshed")
+    expect(backup_dir.children.map { |path| path.basename.to_s }).to all(include("development-before"))
+  end
+
+  it "puts the previous database back when sanitizing fails, without repeating the failing row" do
+    allow(sanitizer).to receive(:sanitize!).and_raise(ArgumentError, "Key (name)=(Jane Doe)")
+
+    expect { pull }.to raise_error(described_class::Error) { |error|
+      expect(error.message).to eq("Sanitizing failed (ArgumentError).")
+    }
+    expect_development_restored
+    expect(disconnect).to have_received(:call).twice
+  end
+
+  it "says what the sanitizer refused" do
+    allow(sanitizer).to receive(:sanitize!).and_raise(DevelopmentDataSanitizer::Error, "unknown column events.email")
+
+    expect { pull }.to raise_error(described_class::Error, /unknown column events.email/)
+    expect_development_restored
+  end
+
+  it "puts the previous database back when interrupted while sanitizing" do
+    allow(sanitizer).to receive(:sanitize!).and_raise(Interrupt)
+
+    expect { pull }.to raise_error(Interrupt)
+    expect_development_restored
+  end
+
+  it "does not contact production when the sanitizer refuses the local target" do
+    allow(sanitizer).to receive(:validate_target!).and_raise(DevelopmentDataSanitizer::Error, "Unset PGHOST first.")
+
+    expect { pull }.to raise_error(described_class::Error, /Unset PGHOST/)
+    expect(runner.calls).to be_empty
   end
 
   it "does not run commands when confirmation is wrong" do

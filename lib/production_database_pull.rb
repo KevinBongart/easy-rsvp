@@ -6,10 +6,11 @@ require "pathname"
 require "securerandom"
 require "shellwords"
 require "tmpdir"
+require_relative "development_data_sanitizer"
 
 # Copies a Dokku PostgreSQL export to this machine, either to replace only Easy
-# RSVP's local development database or to keep as a GPG-encrypted backup. The
-# production database is never written to.
+# RSVP's local development database, sanitized, or to keep as a GPG-encrypted
+# backup. The production database is never written to.
 class ProductionDatabasePull
   DEVELOPMENT_DATABASE = "events_development"
   LOCAL_DATABASE_HOSTS = [ nil, "", "localhost", "127.0.0.1", "::1" ].freeze
@@ -23,8 +24,6 @@ class ProductionDatabasePull
   # Basic ISO 8601 (no separators), so backup file names sort by time.
   TIMESTAMP_FORMAT = "%Y%m%dT%H%M%SZ"
   PLAINTEXT_DIRECTORY_PREFIX = "easy-rsvp-plaintext-"
-
-  Result = Data.define(:production_dump, :development_backup)
 
   class Error < StandardError; end
 
@@ -60,6 +59,7 @@ class ProductionDatabasePull
     rails_command:,
     backup_dir:,
     disconnect:,
+    sanitizer:,
     env: ENV,
     input: $stdin,
     output: $stdout,
@@ -73,6 +73,7 @@ class ProductionDatabasePull
     @rails_command = rails_command.to_s
     @backup_dir = Pathname(backup_dir)
     @disconnect = disconnect
+    @sanitizer = sanitizer
     @env = env
     @input = input
     @output = output
@@ -82,26 +83,28 @@ class ProductionDatabasePull
     @nonce_generator = nonce_generator
   end
 
+  # The export holds real user data, so it lives only in an owner-only directory
+  # removed when the pull ends, however it ends.
   def call
-    validate_local_target!
+    validate_replaceable_target!
     host, service = dokku_settings
     postgres_bin = resolve_postgres_bin
     confirm!
 
     prepare_backup_directory
     timestamp = clock.now.utc.strftime(TIMESTAMP_FORMAT)
-    stem = "easy-rsvp-production-#{timestamp}-#{process_id}"
-    production_dump = backup_dir.join("#{stem}.pgdump")
+    filename = "easy-rsvp-production-#{timestamp}-#{process_id}.pgdump"
     development_backup = backup_dir.join("easy-rsvp-development-before-#{timestamp}-#{process_id}.pgdump")
-    remote_dump = "/tmp/#{stem}.pgdump"
 
-    copy_production_dump(host:, service:, remote_dump:, production_dump:)
-    replace_development_database(production_dump, development_backup, postgres_bin:)
+    Dir.mktmpdir(PLAINTEXT_DIRECTORY_PREFIX, backup_dir) do |plaintext_directory|
+      production_dump = Pathname(plaintext_directory).join(filename)
+      copy_production_dump(host:, service:, remote_dump: "/tmp/#{filename}", production_dump:)
+      replace_development_database(production_dump, development_backup, postgres_bin:)
+    end
 
-    output.puts "Development database refreshed successfully."
-    output.puts "Production dump: #{production_dump}"
+    output.puts "Development database refreshed and sanitized."
     output.puts "Previous development data: #{development_backup}"
-    Result.new(production_dump:, development_backup:)
+    development_backup
   end
 
   # Only the GPG-encrypted archive is published. The plaintext export exists
@@ -137,7 +140,7 @@ class ProductionDatabasePull
   end
 
   def restore_backup(encrypted_backup)
-    validate_local_target!
+    validate_replaceable_target!
     encrypted_backup = Pathname(encrypted_backup)
     raise Error, "No backup found at #{encrypted_backup}." unless encrypted_backup.file?
 
@@ -155,7 +158,7 @@ class ProductionDatabasePull
       replace_development_database(production_dump, development_backup, postgres_bin:)
     end
 
-    output.puts "Development database restored from #{encrypted_backup}."
+    output.puts "Development database restored from #{encrypted_backup} and sanitized."
     output.puts "Previous development data: #{development_backup}"
     development_backup
   end
@@ -163,7 +166,7 @@ class ProductionDatabasePull
   private
 
   attr_reader :database_config, :rails_environment, :rails_command, :backup_dir,
-              :disconnect, :env, :input, :output, :runner, :clock, :process_id,
+              :disconnect, :sanitizer, :env, :input, :output, :runner, :clock, :process_id,
               :nonce_generator
 
   def validate_local_target!
@@ -179,6 +182,13 @@ class ProductionDatabasePull
     unless LOCAL_DATABASE_HOSTS.include?(database_config.host)
       raise Error, "Refusing to replace a non-local database host: #{database_config.host.inspect}."
     end
+  end
+
+  def validate_replaceable_target!
+    validate_local_target!
+    sanitizer.validate_target!
+  rescue DevelopmentDataSanitizer::Error => error
+    raise Error, error.message
   end
 
   def required_setting(name)
@@ -224,7 +234,7 @@ class ProductionDatabasePull
     supplied_confirmation = env["CONFIRM_PULL_PRODUCTION"].to_s
     return if supplied_confirmation == DEVELOPMENT_DATABASE
 
-    output.puts "This will replace local #{DEVELOPMENT_DATABASE} with production data."
+    output.puts "This will replace local #{DEVELOPMENT_DATABASE} with sanitized production data."
     output.print "Type #{DEVELOPMENT_DATABASE} to continue: "
     answer = input.gets.to_s.strip
     raise Error, "Aborted without changing either database." unless answer == DEVELOPMENT_DATABASE
@@ -299,10 +309,22 @@ class ProductionDatabasePull
     disconnect.call
     replace_started = true
     replace_database(production_dump, postgres_bin:)
+    sanitize_development_database!
     set_development_environment!
-  rescue StandardError
-    restore_development_backup(development_backup, postgres_bin:) if replace_started
-    raise
+    replaced = true
+  ensure
+    # Not a rescue: Ctrl-C must not leave unsanitized data behind either.
+    restore_development_backup(development_backup, postgres_bin:) if replace_started && !replaced
+  end
+
+  # PostgreSQL quotes row values in its messages, so only the class is shown.
+  def sanitize_development_database!
+    output.puts "Sanitizing #{DEVELOPMENT_DATABASE}..."
+    sanitizer.sanitize!
+  rescue DevelopmentDataSanitizer::Error => error
+    raise Error, "Sanitizing failed: #{error.message}"
+  rescue StandardError => error
+    raise Error, "Sanitizing failed (#{error.class})."
   end
 
   def backup_development_database(file, postgres_bin:)
@@ -345,7 +367,8 @@ class ProductionDatabasePull
   end
 
   def restore_development_backup(file, postgres_bin:)
-    output.puts "Restore failed; putting the previous development database back..."
+    output.puts "Replacement failed; putting the previous development database back..."
+    disconnect.call # The sanitizer's connection would block dropdb.
     recreate_database(postgres_bin:)
     runner.run!(
       postgres_bin.join("pg_restore"),
@@ -359,6 +382,7 @@ class ProductionDatabasePull
     output.puts "Previous development database restored from #{file}."
   rescue StandardError => rollback_error
     raise Error, "The production restore failed and the automatic rollback also failed: #{rollback_error.message}. " \
+      "Drop #{DEVELOPMENT_DATABASE}: it may hold unsanitized production data. " \
       "The previous development archive remains at #{file}."
   end
 

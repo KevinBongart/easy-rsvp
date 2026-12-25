@@ -281,8 +281,8 @@ somewhere else too (an external drive or cloud storage). They are useless
 without your GPG secret key, so back that key up separately.
 
 To restore the newest encrypted backup into local `events_development` (GPG asks
-for your passphrase), with the same guards and automatic rollback as the import
-below:
+for your passphrase), with the same guards, sanitizing and automatic rollback as
+the import below:
 
 ```sh
 bin/rails db:restore_production_backup
@@ -290,7 +290,7 @@ bin/rails db:restore_production_backup BACKUP=db/backups/easy-rsvp-production-20
 ```
 
 The decrypted copy is deleted, but the previous development data stays
-unencrypted in `tmp/database_backups/easy-rsvp-development-before-*.pgdump`;
+unencrypted, as it was, in `tmp/database_backups/easy-rsvp-development-before-*.pgdump`;
 delete it once the restore is verified.
 
 To inspect or restore an archive by hand, decrypt it on the fly:
@@ -332,9 +332,18 @@ DOKKU_HOST=root@your-dokku-host DOKKU_PG_SERVICE=your-service-name bin/rails db:
 The task prompts you to type `events_development`. It refuses other database
 names, non-development Rails environments, and remote destination hosts. It
 exports production to a temporary file on Dokku, copies and validates the dump,
-backs up and validates the existing development database, then replaces it.
-It resets Rails' database environment metadata to development and attempts to
-restore the previous local database automatically if replacement fails.
+backs up and validates the existing development database, then replaces it and
+sanitizes the result. It resets Rails' database environment metadata to development and attempts to
+restore the previous local database automatically if replacing or sanitizing
+fails, or if you press Ctrl-C.
+
+Sanitizing (`DevelopmentDataSanitizer`) replaces event titles, descriptions and
+guest names with made-up ones, gives every event new public and organizer links
+so that none opens the real event, and deletes uploads and client digests. Dates,
+time zones, responses and spam decisions stay real, so do not share the result.
+It refuses a database holding a table or column that
+`lib/development_data_classification.rb` does not cover. To sanitize a copy you
+imported earlier, run `bin/rails db:sanitize_development_data`.
 
 | Setting | Purpose |
 | --- | --- |
@@ -361,17 +370,18 @@ Dokku host, set `RAILS_YJIT=false` on the app and restart it; the application
 will boot without enabling YJIT. Removing the setting restores the Rails default.
 
 The production database is only exported. The remote temporary dump is removed
-after copying; a cleanup failure is reported. Production and pre-import local
-archives remain under ignored `tmp/database_backups/`, with directory mode `0700`
-and archive mode `0600`. Keep the previous local archive until the import is
-verified, then delete unneeded copies containing real user data.
+after copying; a cleanup failure is reported. The local export is deleted when
+the task ends. Only a hard kill (`kill -9`, power loss) can leave it behind, in
+`tmp/database_backups/easy-rsvp-plaintext-*`, or leave `events_development`
+unsanitized; the next run warns about the directory. The pre-import local
+archive remains under ignored `tmp/database_backups/`, with directory mode `0700`
+and archive mode `0600`. It holds real user data if the replaced database did, so
+delete it once the import is verified.
 
 After importing, apply any pending local migrations with `bin/rails db:migrate`.
-This task copies database rows only; it does not copy attachment files. In
-development, imported `amazon` blobs resolve to local disk. Imported images are
-unavailable until their files are copied into
-local storage through a separately authorized export. Never fall back to S3
-for missing local files. Unknown storage service names fail closed.
+This task copies database rows only, without uploads. In development, `amazon`
+blobs from an older import resolve to local disk. Never fall back to S3 for
+missing local files. Unknown storage service names fail closed.
 
 The import tests use fake commands and never access Dokku or replace a database:
 

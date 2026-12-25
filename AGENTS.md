@@ -202,7 +202,7 @@ asset-compilation, and RSpec checks.
     were due at a 2026-12-04 cutover, and about 280 a month become due after.
   - Outside the database: S3 objects go with `images:purge`; Honeybadger,
     Scout, and server logs keep whatever they captured for their own retention
-    periods; local `db/backups/` and `db:pull_production` copies keep the
+    periods; local `db/backups/` archives keep the
     original content until deleted.
 - `EventsController`: event creation and public display.
 - Spam and search indexing: event pages (public, calendar, organizer) send
@@ -562,12 +562,15 @@ fingerprint on refresh; normal development never needs manual asset clean,
 clobber, or build tasks. Development uses a process-specific manifest path so
 precompiled output left by local CI cannot override current source. Development uploads and imported
 `amazon` blobs resolve to local disk under
-`storage/development`. Imported images require a separately authorized local
-file copy; no remote fallback exists. Ordinary tests use local storage. Do not exercise external side effects without the
+`storage/development`; no remote fallback exists. Sanitizing deletes imported
+uploads. Ordinary tests use local storage. Do not exercise external side effects without the
 user's authorization.
 
 `db:pull_production` exports production over SSH and replaces only local
-`events_development` after confirmation and a validated backup. Its usage and
+`events_development` after confirmation and a validated backup, then runs
+`DevelopmentDataSanitizer`; a failure puts the previous database back. When a
+migration adds a column, classify it in `lib/development_data_classification.rb`:
+the sanitizer's spec fails until you do. Its usage and
 recovery files are documented in the [README](README.md). Adding or testing its
 code is separate from running an actual production import.
 `db:backup_production` uses the same guarded export path to create a timestamped
@@ -591,7 +594,7 @@ pull either database only by invoking a dedicated, repository-owned, guarded
 Rake task, and only when the user explicitly authorizes that specific pull.
 `db:pull_production` and `db:backup_production` are the only approved production
 database interfaces. `db:restore_production_backup` reads only local files but
-replaces `events_development` with production data, so it too needs the user's
+replaces `events_development` with sanitized production data, so it too needs the user's
 explicit authorization for each run. A staging pull is prohibited unless an equivalent guarded
 task exists in the repository. Never
 reproduce or bypass a pull task's internals: do not invoke `ssh`, `scp`, `pg_dump`,
