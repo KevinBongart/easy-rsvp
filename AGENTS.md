@@ -520,6 +520,8 @@ The frontend linters use their upstream recommended rules without a
 project-specific house style or generated suppression file. `npm audit` covers
 shipped dependencies only (`--omit=dev`): development-only lint tooling never
 reaches production and must not block deploys on advisories without a fix.
+Bundler-audit, Brakeman and `npm audit` live in `bin/security-scan`, which `bin/ci`
+runs first and CircleCI's `nightly-security` workflow reruns on `main` every night.
 
 Before merging a substantive pull request, have a context-isolated agent
 independently review the final diff against `origin/main` and these repository
