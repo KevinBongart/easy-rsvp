@@ -1,4 +1,29 @@
+inherit_from: .rubocop_todo.yml
+
 inherit_gem: { rubocop-rails-omakase: rubocop.yml }
 
 plugins:
   - idiomatic-rails
+
+# Class and method size, without blank lines and comments. Omakase has no
+# opinion on either, and nothing else stops a class from growing a few lines per
+# pull request. .rubocop_todo.yml exempts the code that was already over, so
+# splitting it can happen separately.
+Metrics/ClassLength:
+  Enabled: true
+  Max: 150
+
+Metrics/ModuleLength:
+  Enabled: true
+  Max: 150
+
+# A long migration cannot be usefully split, so migrations have no method limit.
+Metrics/MethodLength:
+  Enabled: true
+  Max: 20
+  # Adds to the files .rubocop_todo.yml exempts instead of replacing them.
+  inherit_mode:
+    merge:
+      - Exclude
+  Exclude:
+    - "db/migrate/**/*"
