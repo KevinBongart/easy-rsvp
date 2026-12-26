@@ -520,8 +520,11 @@ The frontend linters use their upstream recommended rules without a
 project-specific house style or generated suppression file. `npm audit` covers
 shipped dependencies only (`--omit=dev`): development-only lint tooling never
 reaches production and must not block deploys on advisories without a fix.
-Bundler-audit, Brakeman and `npm audit` live in `bin/security-scan`, which `bin/ci`
-runs first and CircleCI's `nightly-security` workflow reruns on `main` every night.
+`bin/security check` runs Bundler-audit, Brakeman and `npm audit`, and fails only
+for what the branch adds to `main`: what `main` already has is listed and never
+blocks a merge or a deploy. Every night `.github/workflows/security-fixes.yml` runs
+`bin/security fix`, which opens or updates one pull request (branch
+`security-fixes`) with the gem updates and one issue for anything it cannot fix.
 
 Before merging a substantive pull request, have a context-isolated agent
 independently review the final diff against `origin/main` and these repository

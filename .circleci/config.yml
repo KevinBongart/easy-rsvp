@@ -53,16 +53,6 @@ jobs:
       - store_artifacts:
           path: tmp/screenshots
           destination: browser-failures
-  security:
-    docker:
-      - image: cimg/ruby:4.0.10-node
-    steps:
-      - checkout
-      - node/install
-      - ruby/install-deps
-      - run:
-          name: Security scans
-          command: bin/security-scan
   deploy:
     docker:
       - image: cimg/base:stable
@@ -120,17 +110,3 @@ workflows:
             branches:
               only:
                 - main
-
-  # Dependency audits change their answer without a commit: they read the
-  # advisory databases on the day they run. This reruns the scans from bin/ci on
-  # main every night, so an advisory published against a dependency already in
-  # production turns main's head commit red within a day.
-  nightly-security:
-    triggers:
-      - schedule:
-          cron: "0 5 * * *"
-          filters:
-            branches:
-              only: main
-    jobs:
-      - security

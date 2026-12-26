@@ -1,0 +1,35 @@
+name: Security fixes
+
+# Advisories are published against packages main already uses, so this looks for
+# them every night. It opens or updates one pull request that fixes the vulnerable
+# gems and, for anything it cannot fix, one issue. Dependabot opens the npm updates.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+concurrency: security-fixes
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  fix:
+    # Always work from main, even when started by hand on another branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+      # For npm audit, which reads package-lock.json and installs nothing.
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: bin/security fix
+        env:
+          GH_TOKEN: ${{ github.token }}
