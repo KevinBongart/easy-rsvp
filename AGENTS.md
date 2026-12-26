@@ -78,7 +78,7 @@ Verified against the repository on 2026-09-18; the version files remain authorit
 | Framework defaults | `config.load_defaults 8.1`, with a SHA-1 key-generator compatibility hold |
 | Database | PostgreSQL 18 in CI (`cimg/postgres:18.7`); production moves from 15.1 per `docs/POSTGRESQL_UPGRADE.md`; `events_development`, `events_test`, `events_production` |
 | UI | ERB, Simple Form, Bootstrap 5.3.8 |
-| Assets | Propshaft, dartsass-rails, jsbundling-rails/esbuild, Turbo, Stimulus, Action Text/Trix 2.1.19; browser packages locked with npm |
+| Assets | Propshaft, dartsass-rails, jsbundling-rails/esbuild, Turbo, Stimulus, Action Text/Trix 2.1.21; browser packages locked with npm |
 | Storage | Active Storage; disk in development/test, S3 in production. Production files live in the bucket `S3_BUCKET` names (the private `easy-rsvp-production-106715214549-us-east-1-an`, set on Dokku). `config/storage.yml` has no default: production refuses to boot while `S3_BUCKET` is unset or blank. The bucket is never public: pages link files through the app (`resolve_model_to_route = :rails_storage_proxy`), which sends them itself |
 | Mail | No application email feature; Action Mailer is not loaded |
 | Tests | RSpec, FactoryBot, WebMock; Rack Test by default, Selenium/headless Firefox for `js: true` system specs |
