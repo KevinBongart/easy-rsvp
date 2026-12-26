@@ -14,6 +14,18 @@
 module DevelopmentDataClassification
   DELETE_ROWS = :delete_rows
 
+  # Every column that holds an event's id, moved to the ids in new_event_ids.
+  EVENT_ID_UPDATES = {
+    "events" => "UPDATE events t SET id = n.new_id FROM new_event_ids n WHERE t.id = n.id",
+    "action_text_rich_texts" =>
+      "UPDATE action_text_rich_texts t SET record_id = n.new_id FROM new_event_ids n WHERE t.record_id = n.id AND record_type = 'Event'",
+    "legacy_event_body_conflicts" =>
+      "UPDATE legacy_event_body_conflicts t SET event_id = n.new_id FROM new_event_ids n WHERE t.event_id = n.id",
+    "recent_event_creations" =>
+      "UPDATE recent_event_creations t SET event_id = n.new_id FROM new_event_ids n WHERE t.event_id = n.id",
+    "rsvps" => "UPDATE rsvps t SET event_id = n.new_id FROM new_event_ids n WHERE t.event_id = n.id"
+  }.freeze
+
   FIRST_NAMES = %w[
     Avery Blair Casey Dakota Ellis Finley Greer Harper Indigo Jordan
     Kai Logan Morgan Nova Oakley Parker Quinn Reese Sage Tatum
@@ -39,7 +51,9 @@ module DevelopmentDataClassification
           replace: { "body" => filler("body") }
         },
         "maintenance_runs" => {
-          keep: %w[id counts dry_run error finished_at outcome overdue_notified_at started_at task]
+          keep: %w[id counts dry_run finished_at outcome overdue_notified_at started_at task],
+          # A safety stop names the event it stopped at.
+          clear: %w[error]
         },
         "rsvps" => {
           keep: %w[id created_at event_id response updated_at],
@@ -64,7 +78,8 @@ module DevelopmentDataClassification
     private
 
     # admin_token, public_number and legacy_hashid each open a real event's
-    # page in production, so none may survive.
+    # page in production, so none may survive. legacy_hashid can be computed from
+    # the id, so DevelopmentDataSanitizer has already given every event a new one.
     def events
       {
         keep: %w[
@@ -90,7 +105,8 @@ module DevelopmentDataClassification
     # images run to megabytes.
     def filler(column)
       repetitions = MAXIMUM_TEXT_LENGTH / LOREM.length + 1
-      "left(repeat('#{LOREM}', #{repetitions}), least(length(#{column}), #{MAXIMUM_TEXT_LENGTH}))"
+      "CASE WHEN #{column} IS NOT NULL THEN " \
+        "left(repeat('#{LOREM}', #{repetitions}), least(length(#{column}), #{MAXIMUM_TEXT_LENGTH})) END"
     end
   end
 end

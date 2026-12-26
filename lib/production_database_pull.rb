@@ -12,10 +12,14 @@ require_relative "development_data_sanitizer"
 # RSVP's local development database, sanitized, or to keep as a GPG-encrypted
 # backup. The production database is never written to.
 class ProductionDatabasePull
-  DEVELOPMENT_DATABASE = "events_development"
+  DEVELOPMENT_DATABASE = DevelopmentDataSanitizer::DEVELOPMENT_DATABASE
+  # Production is restored and sanitized here, so the development database never
+  # holds unsanitized data.
+  IMPORT_DATABASE = DevelopmentDataSanitizer::IMPORT_DATABASE
+  PREVIOUS_DATABASE = "#{DEVELOPMENT_DATABASE}_previous"
   LOCAL_DATABASE_HOSTS = [ nil, "", "localhost", "127.0.0.1", "::1" ].freeze
   MINIMUM_ARCHIVE_SIZE = 1_024
-  POSTGRES_EXECUTABLES = %w[pg_dump pg_restore dropdb createdb].freeze
+  POSTGRES_EXECUTABLES = %w[pg_dump pg_restore dropdb createdb psql].freeze
   VERSIONED_POSTGRES_BINS = [
     "/opt/homebrew/opt/postgresql@*/bin",
     "/usr/local/opt/postgresql@*/bin",
@@ -37,8 +41,9 @@ class ProductionDatabasePull
   end
 
   class CommandRunner
-    def run!(*command, env: {})
-      _stdout, stderr, status = Open3.capture3(env, *command.map(&:to_s))
+    # A command in its own process group does not receive the terminal's Ctrl-C.
+    def run!(*command, env: {}, own_group: false)
+      _stdout, stderr, status = Open3.capture3(env, *command.map(&:to_s), pgroup: own_group || nil)
       raise CommandError.new(command.map(&:to_s), stderr) unless status.success?
 
       true
@@ -56,7 +61,6 @@ class ProductionDatabasePull
   def initialize(
     database_config:,
     rails_environment:,
-    rails_command:,
     backup_dir:,
     disconnect:,
     sanitizer:,
@@ -66,11 +70,11 @@ class ProductionDatabasePull
     runner: CommandRunner.new,
     clock: Time,
     process_id: Process.pid,
-    nonce_generator: SecureRandom
+    nonce_generator: SecureRandom,
+    lock_directory: Dir.tmpdir
   )
     @database_config = database_config
     @rails_environment = rails_environment.to_s
-    @rails_command = rails_command.to_s
     @backup_dir = Pathname(backup_dir)
     @disconnect = disconnect
     @sanitizer = sanitizer
@@ -81,6 +85,7 @@ class ProductionDatabasePull
     @clock = clock
     @process_id = process_id
     @nonce_generator = nonce_generator
+    @lock_directory = lock_directory
   end
 
   # The export holds real user data, so it lives only in an owner-only directory
@@ -96,10 +101,10 @@ class ProductionDatabasePull
     filename = "easy-rsvp-production-#{timestamp}-#{process_id}.pgdump"
     development_backup = backup_dir.join("easy-rsvp-development-before-#{timestamp}-#{process_id}.pgdump")
 
-    Dir.mktmpdir(PLAINTEXT_DIRECTORY_PREFIX, backup_dir) do |plaintext_directory|
-      production_dump = Pathname(plaintext_directory).join(filename)
+    with_plaintext_directory do |plaintext_directory|
+      production_dump = plaintext_directory.join(filename)
       copy_production_dump(host:, service:, remote_dump: "/tmp/#{filename}", production_dump:)
-      replace_development_database(production_dump, development_backup, postgres_bin:)
+      with_import_lock { replace_development_database(production_dump, development_backup, postgres_bin:) }
     end
 
     output.puts "Development database refreshed and sanitized."
@@ -125,8 +130,8 @@ class ProductionDatabasePull
     reserved_partial = true
     remote_dump = "/tmp/easy-rsvp-production-#{timestamp}-#{process_id}-#{nonce_generator.hex(4)}.pgdump"
 
-    Dir.mktmpdir(PLAINTEXT_DIRECTORY_PREFIX, backup_dir) do |plaintext_directory|
-      production_dump = Pathname(plaintext_directory).join("production.pgdump")
+    with_plaintext_directory do |plaintext_directory|
+      production_dump = plaintext_directory.join("production.pgdump")
       copy_production_dump(host:, service:, remote_dump:, production_dump:)
       validate_archive!(production_dump, postgres_bin:)
       encrypt!(production_dump, partial_backup, recipient:)
@@ -151,11 +156,11 @@ class ProductionDatabasePull
     timestamp = clock.now.utc.strftime(TIMESTAMP_FORMAT)
     development_backup = backup_dir.join("easy-rsvp-development-before-#{timestamp}-#{process_id}.pgdump")
 
-    Dir.mktmpdir(PLAINTEXT_DIRECTORY_PREFIX, backup_dir) do |plaintext_directory|
-      production_dump = Pathname(plaintext_directory).join("production.pgdump")
+    with_plaintext_directory do |plaintext_directory|
+      production_dump = plaintext_directory.join("production.pgdump")
       output.puts "Decrypting #{encrypted_backup}..."
       runner.run!("gpg", "--decrypt", "--output", production_dump, "--", encrypted_backup)
-      replace_development_database(production_dump, development_backup, postgres_bin:)
+      with_import_lock { replace_development_database(production_dump, development_backup, postgres_bin:) }
     end
 
     output.puts "Development database restored from #{encrypted_backup} and sanitized."
@@ -165,9 +170,9 @@ class ProductionDatabasePull
 
   private
 
-  attr_reader :database_config, :rails_environment, :rails_command, :backup_dir,
+  attr_reader :database_config, :rails_environment, :backup_dir,
               :disconnect, :sanitizer, :env, :input, :output, :runner, :clock, :process_id,
-              :nonce_generator
+              :nonce_generator, :lock_directory
 
   def validate_local_target!
     unless rails_environment == "development"
@@ -246,10 +251,18 @@ class ProductionDatabasePull
     warn_about_leftover_plaintext
   end
 
-  # Only a hard kill can skip the block-form Dir.mktmpdir cleanup.
+  # Only a hard kill can skip the removal.
+  def with_plaintext_directory
+    directory = Pathname(Dir.mktmpdir(PLAINTEXT_DIRECTORY_PREFIX, backup_dir))
+    yield directory
+  ensure
+    uninterrupted { FileUtils.remove_entry(directory) } if directory
+  end
+
+  # Earlier versions of this task kept the export itself.
   def warn_about_leftover_plaintext
-    backup_dir.glob("#{PLAINTEXT_DIRECTORY_PREFIX}*").each do |directory|
-      output.puts "Warning: #{directory} holds unencrypted production data left by an interrupted run; delete it."
+    backup_dir.glob("{#{PLAINTEXT_DIRECTORY_PREFIX}*,easy-rsvp-production-*.pgdump}").each do |path|
+      output.puts "Warning: #{path} holds unencrypted production data left by an earlier run; delete it."
     end
   end
 
@@ -268,7 +281,7 @@ class ProductionDatabasePull
       primary_error = error
       raise
     ensure
-      cleaned = runner.run("ssh", host, cleanup)
+      cleaned = uninterrupted { runner.run("ssh", "-o", "ConnectTimeout=15", host, cleanup) }
       unless cleaned
         message = "Could not remove production export #{remote_dump} from #{host}; remove it manually."
         primary_error ? output.puts("Warning: #{message}") : raise(Error, message)
@@ -301,30 +314,124 @@ class ProductionDatabasePull
     FileUtils.chmod(0o600, encrypted_backup)
   end
 
+  # Two pulls, even from different checkouts, would share the import database.
+  def with_import_lock
+    File.open(File.join(lock_directory, "#{IMPORT_DATABASE}.lock"), File::RDWR | File::CREAT, 0o600) do |lock|
+      raise Error, "Another pull is using #{IMPORT_DATABASE}; nothing was changed." unless lock.flock(File::LOCK_EX | File::LOCK_NB)
+
+      yield
+    end
+  end
+
   def replace_development_database(production_dump, development_backup, postgres_bin:)
     validate_archive!(production_dump, postgres_bin:)
     backup_development_database(development_backup, postgres_bin:)
     validate_archive!(development_backup, postgres_bin:)
 
+    swapped = false
+    import_started = true
+    import_production(production_dump, postgres_bin:)
+    output.puts "Replacing #{DEVELOPMENT_DATABASE}..."
     disconnect.call
-    replace_started = true
-    replace_database(production_dump, postgres_bin:)
-    sanitize_development_database!
-    set_development_environment!
-    replaced = true
+    uninterrupted do
+      swap_databases(postgres_bin:)
+      swapped = true
+    end
   ensure
     # Not a rescue: Ctrl-C must not leave unsanitized data behind either.
-    restore_development_backup(development_backup, postgres_bin:) if replace_started && !replaced
+    discard_import(postgres_bin:) if import_started && !swapped
   end
 
-  # PostgreSQL quotes row values in its messages, so only the class is shown.
-  def sanitize_development_database!
-    output.puts "Sanitizing #{DEVELOPMENT_DATABASE}..."
-    sanitizer.sanitize!
+  def import_production(production_dump, postgres_bin:)
+    output.puts "Restoring production into #{IMPORT_DATABASE}..."
+    drop_database!(IMPORT_DATABASE, postgres_bin:)
+    runner.run!(postgres_bin.join("createdb"), IMPORT_DATABASE, env: postgres_environment)
+    restore_production(production_dump, postgres_bin:)
+    sanitize_import
+    # Rewritten rows stay in the files, and samples of them in the statistics.
+    runner.run!(
+      postgres_bin.join("psql"), "--no-psqlrc", "--quiet", "--dbname=#{IMPORT_DATABASE}",
+      "--command=VACUUM (FULL, ANALYZE)",
+      env: postgres_environment
+    )
+  end
+
+  # PostgreSQL quotes row values in its messages, so they are not shown.
+  def restore_production(production_dump, postgres_bin:)
+    runner.run!(
+      postgres_bin.join("pg_restore"), "--no-owner", "--no-acl", "--exit-on-error",
+      "--dbname=#{IMPORT_DATABASE}", production_dump,
+      env: postgres_environment
+    )
+  rescue CommandError
+    raise Error, "Restoring the production export failed. The details are hidden because they can quote user data."
+  end
+
+  def sanitize_import
+    output.puts "Sanitizing #{IMPORT_DATABASE}..."
+    sanitizer.sanitize_import!
   rescue DevelopmentDataSanitizer::Error => error
     raise Error, "Sanitizing failed: #{error.message}"
   rescue StandardError => error
     raise Error, "Sanitizing failed (#{error.class})."
+  end
+
+  # PostgreSQL refuses to rename a database in use, and both renames happen or
+  # neither does.
+  def swap_databases(postgres_bin:)
+    drop_database!(PREVIOUS_DATABASE, postgres_bin:)
+    rename_databases(postgres_bin:)
+    return if drop_database(PREVIOUS_DATABASE, postgres_bin:)
+
+    print_if_possible "Warning: could not drop #{PREVIOUS_DATABASE}, the replaced development database."
+  end
+
+  def rename_databases(postgres_bin:)
+    runner.run!(
+      postgres_bin.join("psql"), "--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "--single-transaction",
+      "--dbname=postgres",
+      "--command=ALTER DATABASE #{DEVELOPMENT_DATABASE} RENAME TO #{PREVIOUS_DATABASE}",
+      "--command=ALTER DATABASE #{IMPORT_DATABASE} RENAME TO #{DEVELOPMENT_DATABASE}",
+      env: postgres_environment, own_group: true
+    )
+  rescue CommandError => error
+    raise Error, "Could not replace #{DEVELOPMENT_DATABASE}. If it is in use, close everything connected to it " \
+      "(server, console, database client) and run this again.\n#{error.message}"
+  end
+
+  # Drops before it prints: the terminal may be gone.
+  def discard_import(postgres_bin:)
+    dropped = uninterrupted { drop_database(IMPORT_DATABASE, postgres_bin:) }
+    message = if dropped
+      "Failed; #{DEVELOPMENT_DATABASE} was not changed."
+    else
+      "Warning: could not drop #{IMPORT_DATABASE}. Drop it: it may hold unsanitized production data."
+    end
+    print_if_possible(message)
+  end
+
+  def print_if_possible(message)
+    output.puts message
+  rescue SystemCallError, IOError
+    nil
+  end
+
+  def drop_database!(name, postgres_bin:)
+    runner.run!(postgres_bin.join("dropdb"), "--if-exists", "--force", name, env: postgres_environment, own_group: true)
+  end
+
+  def drop_database(name, postgres_bin:)
+    drop_database!(name, postgres_bin:)
+  rescue Error, SystemCallError
+    false
+  end
+
+  # Keeps Ctrl-C from stopping the swap or a cleanup half-way.
+  def uninterrupted
+    handlers = %w[HUP INT TERM].to_h { |signal| [ signal, Signal.trap(signal, "IGNORE") ] }
+    yield
+  ensure
+    handlers&.each { |signal, handler| Signal.trap(signal, handler || "DEFAULT") }
   end
 
   def backup_development_database(file, postgres_bin:)
@@ -349,57 +456,6 @@ class ProductionDatabasePull
 
     runner.run!(postgres_bin.join("pg_restore"), "--list", file, env: archive_environment)
     runner.run!(postgres_bin.join("pg_restore"), "--file=#{File::NULL}", file, env: archive_environment)
-  end
-
-  def replace_database(archive, postgres_bin:)
-    output.puts "Replacing #{DEVELOPMENT_DATABASE}..."
-    recreate_database(postgres_bin:)
-    runner.run!(
-      postgres_bin.join("pg_restore"),
-      "--no-owner",
-      "--no-acl",
-      "--clean",
-      "--if-exists",
-      "--dbname=#{DEVELOPMENT_DATABASE}",
-      archive,
-      env: postgres_environment
-    )
-  end
-
-  def restore_development_backup(file, postgres_bin:)
-    output.puts "Replacement failed; putting the previous development database back..."
-    disconnect.call # The sanitizer's connection would block dropdb.
-    recreate_database(postgres_bin:)
-    runner.run!(
-      postgres_bin.join("pg_restore"),
-      "--no-owner",
-      "--no-acl",
-      "--dbname=#{DEVELOPMENT_DATABASE}",
-      file,
-      env: postgres_environment
-    )
-    set_development_environment!
-    output.puts "Previous development database restored from #{file}."
-  rescue StandardError => rollback_error
-    raise Error, "The production restore failed and the automatic rollback also failed: #{rollback_error.message}. " \
-      "Drop #{DEVELOPMENT_DATABASE}: it may hold unsanitized production data. " \
-      "The previous development archive remains at #{file}."
-  end
-
-  def recreate_database(postgres_bin:)
-    runner.run!(
-      postgres_bin.join("dropdb"), "--if-exists", DEVELOPMENT_DATABASE,
-      env: postgres_environment
-    )
-    runner.run!(postgres_bin.join("createdb"), DEVELOPMENT_DATABASE, env: postgres_environment)
-  end
-
-  def set_development_environment!
-    runner.run!(
-      rails_command,
-      "db:environment:set",
-      env: { "RAILS_ENV" => "development" }
-    )
   end
 
   def postgres_environment

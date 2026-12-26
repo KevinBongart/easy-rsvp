@@ -6,7 +6,6 @@ namespace :db do
     ProductionDatabasePull.new(
       database_config: ActiveRecord::Base.connection_db_config,
       rails_environment: Rails.env,
-      rails_command: Rails.root.join("bin/rails"),
       backup_dir: Rails.root.join("db/backups"),
       disconnect: -> { ActiveRecord::Base.connection_pool.disconnect! },
       sanitizer: DevelopmentDataSanitizer.new
@@ -20,7 +19,6 @@ namespace :db do
     ProductionDatabasePull.new(
       database_config: ActiveRecord::Base.connection_db_config,
       rails_environment: Rails.env,
-      rails_command: Rails.root.join("bin/rails"),
       backup_dir: Rails.root.join("tmp/database_backups"),
       disconnect: -> { ActiveRecord::Base.connection_pool.disconnect! },
       sanitizer: DevelopmentDataSanitizer.new
@@ -45,7 +43,6 @@ namespace :db do
     ProductionDatabasePull.new(
       database_config: ActiveRecord::Base.connection_db_config,
       rails_environment: Rails.env,
-      rails_command: Rails.root.join("bin/rails"),
       backup_dir: Rails.root.join("tmp/database_backups"),
       disconnect: -> { ActiveRecord::Base.connection_pool.disconnect! },
       sanitizer: DevelopmentDataSanitizer.new

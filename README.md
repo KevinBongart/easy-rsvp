@@ -281,7 +281,7 @@ somewhere else too (an external drive or cloud storage). They are useless
 without your GPG secret key, so back that key up separately.
 
 To restore the newest encrypted backup into local `events_development` (GPG asks
-for your passphrase), with the same guards, sanitizing and automatic rollback as
+for your passphrase), with the same guards, sanitizing and all-or-nothing replacement as
 the import below:
 
 ```sh
@@ -315,8 +315,8 @@ Dokku PostgreSQL service to a new major version. It starts with
 
 Stop local Rails servers/consoles holding database connections, and ensure
 `events_development` exists (`bin/rails db:create` on first setup). You need SSH
-and SCP access to the Dokku server, plus `pg_dump`, `pg_restore`, `dropdb`, and
-`createdb` from the production PostgreSQL major version or newer: `pg_restore`
+and SCP access to the Dokku server, plus `pg_dump`, `pg_restore`, `dropdb`,
+`createdb`, and `psql` from the production PostgreSQL major version or newer: `pg_restore`
 cannot read an archive made by a newer `pg_dump` ("unsupported version in file
 header"). Both tasks use the newest installed Homebrew `postgresql@N` or
 `/usr/lib/postgresql/N` tools before falling back to `PATH`.
@@ -332,18 +332,22 @@ DOKKU_HOST=root@your-dokku-host DOKKU_PG_SERVICE=your-service-name bin/rails db:
 The task prompts you to type `events_development`. It refuses other database
 names, non-development Rails environments, and remote destination hosts. It
 exports production to a temporary file on Dokku, copies and validates the dump,
-backs up and validates the existing development database, then replaces it and
-sanitizes the result. It resets Rails' database environment metadata to development and attempts to
-restore the previous local database automatically if replacing or sanitizing
-fails, or if you press Ctrl-C.
+and backs up and validates the existing development database. It restores
+production into a separate `events_development_import` database, sanitizes it
+there, and only then gives it the development name. If anything fails, or you
+press Ctrl-C, the import is dropped and `events_development` is unchanged. Close
+the server, consoles and database clients first: PostgreSQL does not replace a
+database in use.
 
 Sanitizing (`DevelopmentDataSanitizer`) replaces event titles, descriptions and
-guest names with made-up ones, gives every event new public and organizer links
-so that none opens the real event, and deletes uploads and client digests. Dates,
+guest names with made-up ones, gives every event a new id and new public and
+organizer links so that none opens the real event, and deletes uploads and client digests. Dates,
 time zones, responses and spam decisions stay real, so do not share the result.
 It refuses a database holding a table or column that
-`lib/development_data_classification.rb` does not cover. To sanitize a copy you
-imported earlier, run `bin/rails db:sanitize_development_data`.
+`lib/development_data_classification.rb` does not cover. To sanitize a copy
+imported by an earlier version of this task, run
+`bin/rails db:sanitize_development_data` before the next pull, which otherwise
+keeps that copy as the pre-import archive.
 
 | Setting | Purpose |
 | --- | --- |
@@ -372,8 +376,9 @@ will boot without enabling YJIT. Removing the setting restores the Rails default
 The production database is only exported. The remote temporary dump is removed
 after copying; a cleanup failure is reported. The local export is deleted when
 the task ends. Only a hard kill (`kill -9`, power loss) can leave it behind, in
-`tmp/database_backups/easy-rsvp-plaintext-*`, or leave `events_development`
-unsanitized; the next run warns about the directory. The pre-import local
+`tmp/database_backups/easy-rsvp-plaintext-*`, or leave an
+unsanitized `events_development_import` database; the next run warns about the
+first and drops the second. The pre-import local
 archive remains under ignored `tmp/database_backups/`, with directory mode `0700`
 and archive mode `0600`. It holds real user data if the replaced database did, so
 delete it once the import is verified.

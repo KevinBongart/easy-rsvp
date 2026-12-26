@@ -567,8 +567,9 @@ uploads. Ordinary tests use local storage. Do not exercise external side effects
 user's authorization.
 
 `db:pull_production` exports production over SSH and replaces only local
-`events_development` after confirmation and a validated backup, then runs
-`DevelopmentDataSanitizer`; a failure puts the previous database back. When a
+`events_development` after confirmation and a validated backup. It restores into
+`events_development_import`, runs `DevelopmentDataSanitizer` there, then renames;
+a failure leaves the development database unchanged. When a
 migration adds a column, classify it in `lib/development_data_classification.rb`:
 the sanitizer's spec fails until you do. Its usage and
 recovery files are documented in the [README](README.md). Adding or testing its
@@ -578,10 +579,10 @@ archive under ignored `db/backups/` without changing either database. It checks
 the archive catalog and reads the complete archive, then encrypts it to
 `BACKUP_GPG_RECIPIENT` (checked with a test encryption to `/dev/null` before
 the server is contacted). Only `easy-rsvp-production-<timestamp>.pgdump.gpg` is kept; the
-plaintext lives in an owner-only `easy-rsvp-plaintext-*` directory removed in a
-block-form `Dir.mktmpdir`. `db:restore_production_backup` (`BACKUP=path`,
+plaintext lives in an owner-only `easy-rsvp-plaintext-*` directory removed in an
+`ensure`. `db:restore_production_backup` (`BACKUP=path`,
 default newest) decrypts one the same way and reuses the pull's guarded
-replace-and-rollback path. Only a disposable restore drill proves usability;
+import-and-rename path. Only a disposable restore drill proves usability;
 require that drill before destructive use.
 These tasks use the newest installed PostgreSQL client tools (`PG_BIN`
 overrides), because `pg_restore` cannot read archives from a newer `pg_dump`.

@@ -10,7 +10,7 @@ RSpec.describe ProductionDatabasePull do
   class FakeCommandRunner
     attr_reader :calls
     attr_accessor :small_production_dump, :fail_archive_read, :fail_copy,
-      :fail_production_restore, :fail_remote_cleanup, :missing_gpg_key, :fail_encryption,
+      :fail_production_restore, :on_command, :fail_remote_cleanup, :missing_gpg_key, :fail_encryption,
       :copied_dumps
 
     def initialize
@@ -18,9 +18,10 @@ RSpec.describe ProductionDatabasePull do
       @copied_dumps = []
     end
 
-    def run!(*command, env: {})
-      calls << { command: command.map(&:to_s), env: }
+    def run!(*command, env: {}, own_group: false)
+      calls << { command: command.map(&:to_s), env:, own_group: }
       executable = File.basename(command.first.to_s)
+      on_command&.call(command.map(&:to_s))
 
       if executable == "scp"
         raise ProductionDatabasePull::CommandError.new(command.map(&:to_s), "copy broke") if fail_copy
@@ -84,7 +85,7 @@ RSpec.describe ProductionDatabasePull do
   let(:runner) { FakeCommandRunner.new }
   let(:output) { StringIO.new }
   let(:disconnect) { instance_double(Proc, call: true) }
-  let(:sanitizer) { instance_double(DevelopmentDataSanitizer, validate_target!: nil, sanitize!: nil) }
+  let(:sanitizer) { instance_double(DevelopmentDataSanitizer, validate_target!: nil, sanitize_import!: nil) }
   let(:database_config) do
     DatabaseConfig.new(
       adapter: "postgresql",
@@ -133,7 +134,6 @@ RSpec.describe ProductionDatabasePull do
     described_class.new(
       database_config:,
       rails_environment: "development",
-      rails_command: "/app/bin/rails",
       backup_dir:,
       disconnect:,
       sanitizer:,
@@ -143,6 +143,7 @@ RSpec.describe ProductionDatabasePull do
       runner:,
       clock: class_double(Time, now: Time.utc(2026, 8, 21, 12)),
       process_id: 123,
+      lock_directory: temporary_directory,
       nonce_generator: class_double(SecureRandom, hex: "a1b2c3d4"),
       **overrides
     )
@@ -184,7 +185,7 @@ RSpec.describe ProductionDatabasePull do
       plaintext.to_s
     ])
     expect(commands[3]).to eq([
-      "ssh", "root@example.test",
+      "ssh", "-o", "ConnectTimeout=15", "root@example.test",
       "rm -f -- /tmp/#{remote_filename}"
     ])
     expect(commands[4]).to eq([
@@ -204,7 +205,7 @@ RSpec.describe ProductionDatabasePull do
     expect(runner.calls[4].fetch(:env)).to include("PGPASSWORD" => nil, "PGDATABASE" => nil)
     expect(runner.calls[5].fetch(:env)).to include("PGPASSWORD" => nil, "PGDATABASE" => nil)
     expect(commands.map { |command| File.basename(command.first) }).not_to include(
-      "pg_dump", "dropdb", "createdb", "rails"
+      "pg_dump", "dropdb", "createdb", "psql"
     )
     expect(disconnect).not_to have_received(:call)
   end
@@ -230,7 +231,7 @@ RSpec.describe ProductionDatabasePull do
     expect { backup }.to raise_error(described_class::CommandError, /encryption broke/)
     expect(backup_dir.children).to be_empty
     expect(runner.calls.map { |call| call.fetch(:command) }).to include([
-      "ssh", "root@example.test",
+      "ssh", "-o", "ConnectTimeout=15", "root@example.test",
       "rm -f -- /tmp/easy-rsvp-production-20260821T120000Z-123-a1b2c3d4.pgdump"
     ])
   end
@@ -297,10 +298,13 @@ RSpec.describe ProductionDatabasePull do
   it "warns about a plaintext directory left by an interrupted run" do
     leftover = backup_dir.join("easy-rsvp-plaintext-20260820-1-abc")
     FileUtils.mkdir_p(leftover)
+    old_export = backup_dir.join("easy-rsvp-production-20260820T120000Z-1.pgdump")
+    FileUtils.touch(old_export)
 
     backup
 
     expect(output.string).to include("Warning: #{leftover} holds unencrypted production data")
+    expect(output.string).to include("Warning: #{old_export} holds unencrypted production data")
   end
 
   describe "restoring an encrypted backup" do
@@ -316,19 +320,19 @@ RSpec.describe ProductionDatabasePull do
       plaintext = decrypt[decrypt.index("--output") + 1]
       expect(decrypt).to eq([ "gpg", "--decrypt", "--output", plaintext, "--", encrypted_backup.to_s ])
       expect(Pathname(plaintext).dirname.basename.to_s).to start_with("easy-rsvp-plaintext-")
-      expect(commands).to include(a_collection_including("--dbname=events_development", plaintext))
+      expect(commands).to include(a_collection_including("--dbname=events_development_import", plaintext))
       expect(commands.map { |command| File.basename(command.first) }).not_to include("ssh", "scp")
       expect(disconnect).to have_received(:call)
-      expect(sanitizer).to have_received(:sanitize!).once
+      expect(sanitizer).to have_received(:sanitize_import!).once
       expect(result).to eq(backup_dir.join("easy-rsvp-development-before-20260821T120000Z-123.pgdump"))
       expect(backup_dir.children).to eq([ result ])
     end
 
-    it "puts development back and removes the plaintext when the restore fails" do
+    it "leaves development alone and removes the plaintext when the restore fails" do
       runner.fail_production_restore = true
 
-      expect { restore_backup(encrypted_backup) }.to raise_error(described_class::CommandError, /restore broke/)
-      expect(output.string).to include("Previous development database restored")
+      expect { restore_backup(encrypted_backup) }.to raise_error(described_class::Error, /Restoring the production export failed/)
+      expect(output.string).to include("events_development was not changed")
       expect(leftover_backup_files.map { |path| path.basename.to_s })
         .to eq([ "easy-rsvp-development-before-20260821T120000Z-123.pgdump" ])
     end
@@ -360,63 +364,182 @@ RSpec.describe ProductionDatabasePull do
       runner.copied_dumps.first.to_s
     ])
     expect(commands[2]).to eq([
-      "ssh", "root@example.test",
+      "ssh", "-o", "ConnectTimeout=15", "root@example.test",
       "rm -f -- /tmp/easy-rsvp-production-20260821T120000Z-123.pgdump"
     ])
     expect(commands.map { |command| File.basename(command.first) }).to include(
-      "pg_dump", "pg_restore", "dropdb", "createdb", "rails"
+      "pg_dump", "pg_restore", "dropdb", "createdb", "psql"
     )
     expect(disconnect).to have_received(:call)
-    expect(sanitizer).to have_received(:sanitize!).once
+    expect(sanitizer).to have_received(:sanitize_import!).once
     expect(backup_dir.children).to eq([ result ])
     expect(result.basename.to_s).to start_with("easy-rsvp-development-before-")
   end
 
-  it "sanitizes after replacing the database and before declaring it a development one" do
-    restored = nil
-    allow(sanitizer).to receive(:sanitize!) do
-      restored = runner.calls.map { |call| File.basename(call.fetch(:command).first) }
-    end
+  def commands = runner.calls.map { |call| [ File.basename(call.fetch(:command).first), *call.fetch(:command).drop(1) ] }
+
+  VACUUM = [ "psql", "--no-psqlrc", "--quiet", "--dbname=events_development_import", "--command=VACUUM (FULL, ANALYZE)" ].freeze
+
+  it "gives the import the development name only once it is sanitized" do
+    before_sanitizing = nil
+    allow(sanitizer).to receive(:sanitize_import!) { before_sanitizing = commands.dup }
 
     pull
 
-    expect(restored.last).to eq("pg_restore")
-    expect(restored).not_to include("rails")
+    drop_import = [ "dropdb", "--if-exists", "--force", "events_development_import" ]
+    drop_previous = [ "dropdb", "--if-exists", "--force", "events_development_previous" ]
+    expect(before_sanitizing.last(3)).to match([
+      drop_import, [ "createdb", "events_development_import" ], a_collection_including("pg_restore", "--dbname=events_development_import")
+    ])
+    expect(commands.drop(before_sanitizing.size)).to eq([
+      VACUUM,
+      drop_previous,
+      [ "psql", "--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "--single-transaction", "--dbname=postgres",
+        "--command=ALTER DATABASE events_development RENAME TO events_development_previous",
+        "--command=ALTER DATABASE events_development_import RENAME TO events_development" ],
+      drop_previous
+    ])
   end
 
-  # What the previous database is put back from, after any kind of failure.
-  def expect_development_restored
-    restores = runner.calls.map { |call| call.fetch(:command) }.select do |command|
-      command.any? { |argument| argument.start_with?("--dbname=") }
+  def fail_command(executable, *arguments)
+    runner.on_command = lambda do |command|
+      next unless File.basename(command.first) == executable && (arguments - command).empty?
+
+      raise described_class::CommandError.new(command, "Key (name)=(Jane Doe)")
     end
-    expect(restores.last.last).to include("development-before")
-    expect(output.string).to include("Previous development database restored")
+  end
+
+  # After any kind of failure: nothing replaced the development database, and
+  # the import and the export are gone.
+  def expect_development_untouched
+    expect(commands.last).to eq([ "dropdb", "--if-exists", "--force", "events_development_import" ])
+    expect(commands.select { |command| command.last == "events_development" }.map(&:first)).to eq([ "pg_dump" ])
+    expect(output.string).to include("events_development was not changed")
     expect(output.string).not_to include("refreshed")
     expect(backup_dir.children.map { |path| path.basename.to_s }).to all(include("development-before"))
   end
 
-  it "puts the previous database back when sanitizing fails, without repeating the failing row" do
-    allow(sanitizer).to receive(:sanitize!).and_raise(ArgumentError, "Key (name)=(Jane Doe)")
+  it "drops the import when sanitizing fails, without repeating the failing row" do
+    allow(sanitizer).to receive(:sanitize_import!).and_raise(ArgumentError, "Key (name)=(Jane Doe)")
 
-    expect { pull }.to raise_error(described_class::Error) { |error|
-      expect(error.message).to eq("Sanitizing failed (ArgumentError).")
-    }
-    expect_development_restored
-    expect(disconnect).to have_received(:call).twice
+    expect { pull }.to raise_error(described_class::Error, "Sanitizing failed (ArgumentError).")
+    expect(commands.map(&:first)).not_to include("psql")
+    expect_development_untouched
   end
 
   it "says what the sanitizer refused" do
-    allow(sanitizer).to receive(:sanitize!).and_raise(DevelopmentDataSanitizer::Error, "unknown column events.email")
+    allow(sanitizer).to receive(:sanitize_import!).and_raise(DevelopmentDataSanitizer::Error, "unknown column x.email")
 
-    expect { pull }.to raise_error(described_class::Error, /unknown column events.email/)
-    expect_development_restored
+    expect { pull }.to raise_error(described_class::Error, /unknown column x.email/)
+    expect_development_untouched
   end
 
-  it "puts the previous database back when interrupted while sanitizing" do
-    allow(sanitizer).to receive(:sanitize!).and_raise(Interrupt)
+  # Harmless only while the pull ignores them.
+  def signal_all = %w[HUP INT TERM].each { |signal| Process.kill(signal, Process.pid) }
+
+  it "keeps the terminal's Ctrl-C from the commands that swap and drop databases" do
+    pull
+
+    grouped = runner.calls.select { |call| call.fetch(:own_group) }.map { |call| call.fetch(:command) }
+    expect(grouped.map { |command| File.basename(command.first) }).to eq(%w[dropdb dropdb psql dropdb])
+  end
+
+  it "runs a command in its own process group when asked" do
+    group = ->(**options) { described_class::CommandRunner.new.run!("sh", "-c", "test $(ps -o pgid= -p $$) = $$", **options) }
+
+    expect(group.call(own_group: true)).to be(true)
+    expect { group.call }.to raise_error(described_class::CommandError)
+  end
+
+  it "removes the remote export even when interrupted meanwhile" do
+    runner.on_command = lambda do |command|
+      signal_all if command.first == "ssh" && command.last.start_with?("rm -f")
+    end
+
+    expect { pull }.not_to raise_error
+  end
+
+  it "refuses a second pull at the same time" do
+    allow(sanitizer).to receive(:sanitize_import!) do
+      expect { pull }.to raise_error(described_class::Error, /Another pull is using events_development_import/)
+    end
+
+    expect { pull }.not_to raise_error
+    expect(sanitizer).to have_received(:sanitize_import!).once
+  end
+
+  it "drops the import when interrupted, even if interrupted again meanwhile" do
+    allow(sanitizer).to receive(:sanitize_import!) do
+      runner.on_command = ->(command) { signal_all if command.last == "events_development_import" }
+      raise Interrupt
+    end
+    handler = Signal.trap("INT", "DEFAULT")
 
     expect { pull }.to raise_error(Interrupt)
-    expect_development_restored
+    expect_development_untouched
+    expect(Signal.trap("INT", handler)).to eq("DEFAULT")
+  end
+
+  it "drops the import even when the terminal is gone" do
+    allow(sanitizer).to receive(:sanitize_import!) do
+      allow(output).to receive(:puts).and_raise(Errno::EIO)
+      raise Interrupt
+    end
+
+    expect { pull }.to raise_error(Interrupt)
+    expect(commands.last).to eq([ "dropdb", "--if-exists", "--force", "events_development_import" ])
+  end
+
+  it "says what to drop when the import cannot be dropped" do
+    allow(sanitizer).to receive(:sanitize_import!) do
+      fail_command("dropdb", "events_development_import")
+      raise DevelopmentDataSanitizer::Error, "refused"
+    end
+
+    expect { pull }.to raise_error(described_class::Error, /refused/)
+    expect(output.string).to include("Drop it: it may hold unsanitized production data")
+    expect(output.string).not_to include("Jane Doe")
+  end
+
+  it "finishes the replacement when interrupted during it" do
+    handler = Signal.trap("INT", "DEFAULT")
+    allow(disconnect).to receive(:call) do
+      runner.on_command = ->(_command) { signal_all }
+    end
+
+    pull
+
+    expect(commands.last).to eq([ "dropdb", "--if-exists", "--force", "events_development_previous" ])
+    expect(output.string).to include("refreshed")
+    expect(output.string).not_to include("was not changed")
+  ensure
+    Signal.trap("INT", handler)
+  end
+
+  it "says what to drop when the drop command cannot even start" do
+    allow(sanitizer).to receive(:sanitize_import!) do
+      runner.on_command = ->(_command) { raise Errno::EAGAIN }
+      raise DevelopmentDataSanitizer::Error, "refused"
+    end
+
+    expect { pull }.to raise_error(described_class::Error, /refused/)
+    expect(output.string).to include("Drop it: it may hold unsanitized production data")
+  end
+
+  it "asks to close connections when the development database is in use" do
+    fail_command("psql", "--single-transaction")
+
+    expect { pull }.to raise_error(described_class::Error, /close everything connected to it/)
+    expect_development_untouched
+  end
+
+  it "succeeds with a warning when the replaced database cannot be dropped" do
+    runner.on_command = lambda do |command|
+      fail_command("dropdb", "events_development_previous") if command.include?("--single-transaction")
+    end
+
+    expect { pull }.not_to raise_error
+    expect(output.string).to include("Warning: could not drop events_development_previous").and include("refreshed")
   end
 
   it "does not contact production when the sanitizer refuses the local target" do
@@ -548,21 +671,18 @@ RSpec.describe ProductionDatabasePull do
       "pg_dump", "dropdb", "createdb"
     )
     expect(commands).to include([
-      "ssh", "root@example.test",
+      "ssh", "-o", "ConnectTimeout=15", "root@example.test",
       "rm -f -- /tmp/easy-rsvp-production-20260821T120000Z-123.pgdump"
     ])
   end
 
-  it "automatically restores the development backup after a restore failure" do
+  it "drops the import after a restore failure, without repeating the failing row" do
     runner.fail_production_restore = true
 
-    expect { pull }.to raise_error(described_class::CommandError, /restore broke/)
-    restore_calls = runner.calls.map { |call| call.fetch(:command) }.select do |command|
-      File.basename(command.first) == "pg_restore" &&
-        command.any? { |argument| argument.start_with?("--dbname=") }
-    end
-    expect(restore_calls.length).to eq(2)
-    expect(restore_calls.last.last).to include("development-before")
-    expect(output.string).to include("Previous development database restored")
+    expect { pull }.to raise_error(described_class::Error) { |error|
+      expect(error.message).to start_with("Restoring the production export failed.")
+      expect(error.message).not_to include("restore broke")
+    }
+    expect_development_untouched
   end
 end
