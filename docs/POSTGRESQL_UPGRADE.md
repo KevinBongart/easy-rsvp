@@ -63,7 +63,7 @@ bin/rails db:backup_production
 ```
 
 Before going further, prove that archive restores. This replaces your local
-`events_development` with it (keeping a backup of the previous development data),
+`events_development` with it, sanitized (keeping a backup of the previous development data),
 decrypts into an owner-only temporary directory that is removed afterwards, and
 picks the newest archive in `db/backups/`:
 
