@@ -516,6 +516,13 @@ Brakeman, Rails Omakase with the idiomatic-rails cops, the idiomatic-rails
 dead-code check, ERB Lint, ESLint, and Stylelint run before the application
 checks. Dead-code exemptions live in `.idiomatic-rails.yml`; each names the
 caller the scan cannot see, and an entry that stops being needed fails the check.
+
+Class and method size is capped in `.rubocop.yml`: 150 lines for a class or
+module, 20 for a method, with no method limit for migrations. Split code that
+hits a limit; do not disable the cop, raise the limit, or add to or regenerate
+`.rubocop_todo.yml`. The files listed there are exempt, not free to grow: put
+new code elsewhere, and delete an entry once its file is within the limit.
+
 The frontend linters use their upstream recommended rules without a
 project-specific house style or generated suppression file. `npm audit` covers
 shipped dependencies only (`--omit=dev`): development-only lint tooling never
@@ -530,6 +537,9 @@ lockfile version changes may rely on normal dependency review and passing CI;
 require independent review when a bump includes conflicts, application or
 configuration changes, migrations, security-sensitive behavior, or unexplained
 failures.
+
+The reviewer also follows [REVIEW.md](REVIEW.md), which covers duplicated code
+and oversized classes. `/code-review` reads that file from `main` by itself.
 
 Preserve review iterations in open pull requests. Make every material response
 to review feedback a new commit so its incremental diff remains visible. Do not
