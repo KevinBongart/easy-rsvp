@@ -778,7 +778,7 @@ provided; Bon App's accepted risks do not transfer.
   the deprecated Rails setting.
 
 - [x] **6.3 P2 — Make browser/runtime dependency ownership explicit.**
-  Node 24 is aligned across `.node-version`, `package.json`, CircleCI and the Node
+  Node 26 is aligned across `.node-version`, `package.json`, CircleCI and the Node
   buildpack. npm owns the browser graph, esbuild builds JavaScript, dartsass-rails
   builds Bootstrap and application SCSS, and Propshaft fingerprints both outputs.
   CI installs and audits the same lockfile before compiling. Unused Jbuilder,
