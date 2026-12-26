@@ -395,7 +395,7 @@ small interactions. The layout loads integrity-protected CSS and JavaScript with
 changes.
 
 Action Text owns event descriptions, Trix integration, rendering, and Active
-Storage direct uploads. Trix 2.1.19 and the matching Rails Action Text JavaScript
+Storage direct uploads. Trix 2.1.21 and the matching Rails Action Text JavaScript
 are locked npm dependencies and imported by the application entry point, as the
 Action Text generator does for Node-bundled Rails apps. There is no custom Trix
 download or build script.
