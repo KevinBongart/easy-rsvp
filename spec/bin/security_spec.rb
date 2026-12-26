@@ -18,23 +18,30 @@ RSpec.describe "bin/security" do
 
   describe "fix" do
     let(:finding) do
-      Security::Finding.new(package: "puma", version: "8.1.2", advisory: "GHSA-3", title: "Leak", url: nil,
-        patched: [ ">= 7.2.4, < 8.0.0", ">= 8.1.3" ])
+      Security::Finding.new(package: "puma", version: "8.1.2", advisory: "GHSA-3", title: "Leak", url: nil, patched: [ ">= 8.1.3" ])
     end
 
-    def proposed?(title)
-      allow(Security::Fix).to receive(:pull_requests).and_return([ { "title" => title } ])
+    # `left` is what is still vulnerable with the pull request's lockfiles.
+    def proposed?(author:, left:, fork: false)
+      pull_request = { number: 1, author: { login: author }, headRefName: "update", isCrossRepository: fork }
+      allow(Security).to receive(:run!).with("gh", "pr", "list", any_args).and_return(JSON.generate([ pull_request ]))
+      allow(Security::Fix).to receive(:fetch).with("refs/pull/1/head").and_return("abc123")
+      allow(Security).to receive(:with_files_of).with("abc123").and_yield("files")
+      allow(Security).to receive(:dependency_findings).with("files").and_return(left)
       Security::Fix.proposed_by_bot?(finding)
+    ensure
+      %i[@pull_requests @bot_findings].each { |memo| Security::Fix.instance_variable_set(memo, nil) }
     end
 
     it "leaves an update to Dependabot or Renovate when theirs fixes the advisory" do
-      expect(proposed?("Bump puma from 8.1.2 to 8.1.5")).to be(true)
-      expect(proposed?("Update dependency puma to v8.1.5 [SECURITY]")).to be(true)
+      expect(proposed?(author: "app/dependabot", left: {})).to be(true)
+      expect(proposed?(author: "app/renovate", left: {})).to be(true)
+      expect(proposed?(author: "app/dependabot", left: { finding.id => "puma 8.1.2" })).to be(false)
     end
 
-    it "does not count an update that stays vulnerable, or one to another gem" do
-      expect(proposed?("Bump puma from 8.1.1 to 8.1.2")).to be(false)
-      expect(proposed?("Bump puma-dev from 8.1.2 to 8.1.5")).to be(false)
+    it "ignores pull requests from other people and from forks" do
+      expect(proposed?(author: "stranger", left: {})).to be(false)
+      expect(proposed?(author: "app/dependabot", left: {}, fork: true)).to be(false)
     end
   end
 end

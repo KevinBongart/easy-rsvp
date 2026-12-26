@@ -57,7 +57,6 @@ module Security
   Finding = Data.define(:package, :version, :advisory, :title, :url, :patched) do
     def id = [ package, advisory ]
     def to_s = "#{[ package, version ].compact.join(' ')}: #{title} (#{url || advisory})"
-    def fixed_by?(candidate) = patched.any? { |range| Gem::Requirement.new(range.split(/,\s*/)).satisfied_by?(candidate) }
   end
 
   def gem_findings(directory = ".")
@@ -86,14 +85,26 @@ module Security
   def brakeman_findings(directory)
     output, = capture("bundle", "exec", "brakeman", "--quiet", "--no-pager", "--format", "json", "--path", File.expand_path(directory))
     result = JSON.parse(output)
-    warnings = result.fetch("warnings").to_h { |w| [ w.fetch("fingerprint"), "#{w['file']}:#{w['line']}: #{w['message']}" ] }
-    warnings.merge(result.fetch("errors").to_h { |e| [ e.fetch("error"), "Brakeman error: #{e['error']}" ] })
+    # Identical code in one method shares a fingerprint, so repeats are numbered.
+    warnings = result.fetch("warnings").group_by { |w| w.fetch("fingerprint") }.flat_map do |fingerprint, repeats|
+      repeats.each_with_index.map { |w, index| [ [ fingerprint, index ], "#{w['file']}:#{w['line']}: #{w['message']}" ] }
+    end
+    warnings.to_h.merge(result.fetch("errors").to_h { |e| [ e.fetch("error"), "Brakeman error: #{e['error']}" ] })
   rescue JSON::ParserError, KeyError
     abort("No usable report from Brakeman for #{directory}")
   end
 
   def dependency_findings(directory)
     (gem_findings(directory) + npm_findings(directory)).to_h { |finding| [ finding.id, finding.to_s ] }
+  end
+
+  def with_files_of(commit)
+    Dir.mktmpdir("security") do |directory|
+      archive = File.join(directory, "files.tar")
+      run!("git", "archive", "--output", archive, commit)
+      run!("tar", "-xf", archive, "-C", directory)
+      yield directory
+    end
   end
 
   # What `bin/security check` compares, and how it decides.
@@ -105,7 +116,7 @@ module Security
       return puts("This is #{BASE}, so there is nothing to compare.") if unchanged_since?(base)
 
       Security.update_advisories
-      added = with_files_of(base) { |directory| dependencies(directory) + brakeman(directory) }
+      added = Security.with_files_of(base) { |directory| dependencies(directory) + brakeman(directory) }
       return puts("\nNothing new compared with #{BASE}.") if added.empty?
 
       abort("\nThis branch would add to #{BASE}:\n#{added.map { |line| "  #{line}" }.join("\n")}")
@@ -125,15 +136,6 @@ module Security
     # advisory databases can be reached.
     def unchanged_since?(base)
       Security.run!("git", "rev-parse", "HEAD") == base && Security.capture("git", "diff", "--quiet", "HEAD").last
-    end
-
-    def with_files_of(commit)
-      Dir.mktmpdir("security-base") do |directory|
-        archive = File.join(directory, "base.tar")
-        Security.run!("git", "archive", "--output", archive, commit)
-        Security.run!("tar", "-xf", archive, "-C", directory)
-        yield directory
-      end
     end
 
     # Where this branch started, rather than the tip of main: a branch that is
@@ -157,54 +159,103 @@ module Security
 
     def run
       Security.update_advisories
-      vulnerable = Security.gem_findings.reject { |finding| proposed_by_bot?(finding) }
-      unfixed, fixed = update(vulnerable)
+      gems = Security.gem_findings.reject { |finding| proposed_by_bot?(finding) }
+      packages = Security.npm_findings.reject { |finding| proposed_by_bot?(finding) }
+      unfixed, note = taken_over? ? [ left_by(own_commit, gems), nil ] : propose(gems)
 
-      note = fixed.empty? ? close_pull_request : open_pull_request(fixed)
-      report_issue(unfixed + Security.npm_findings.reject { |finding| proposed_by_bot?(finding) }, note)
+      report_issue(unfixed + packages, note)
     end
 
-    # Takes the smallest version step that helps, and moves no other gem. This
-    # happens in a copy, because the scanner runs from this bundle and would not
-    # start with a lockfile naming gems that are not installed.
-    def update(vulnerable)
+    # Returns what is still vulnerable, and a note for the issue when the pull
+    # request could not be opened.
+    def propose(gems)
+      return [ gems, close_pull_request ] if gems.empty?
+
+      unfixed = update(gems)
+      fixed = gems - unfixed
+      [ unfixed, (open_pull_request(fixed) if fixed.any?) ]
+    end
+
+    # One gem at a time, so that one without a fix cannot hold back or change the
+    # others. This happens in a copy, because the scanner runs from this bundle and
+    # would not start with a lockfile naming gems that are not installed.
+    def update(findings)
       Dir.mktmpdir("security-fixes") do |copy|
         FileUtils.cp([ "Gemfile", "Gemfile.lock", ".ruby-version" ], copy)
-        unfixed = vulnerable
-
-        %w[--patch --minor --major].each do |step|
-          gems = unfixed.select(&:version).map(&:package).uniq
-          break if gems.empty?
-
-          Bundler.with_unbundled_env { Security.capture("bundle", "lock", "--conservative", step, "--update", *gems, chdir: copy) }
-          remaining = Security.gem_findings(copy).map(&:id)
-          unfixed = vulnerable.select { |finding| remaining.include?(finding.id) }
-        end
-
+        findings.select(&:version).map(&:package).uniq.each { |gem| update_gem(gem, copy) }
         FileUtils.cp(File.join(copy, "Gemfile.lock"), ".")
-        [ unfixed, vulnerable - unfixed ]
+        still_vulnerable(findings, copy)
       end
     end
 
+    # Keeps the smallest version step that leaves the fewest advisories, if any helps.
+    def update_gem(gem, copy)
+      lockfile = File.join(copy, "Gemfile.lock")
+      original = best = File.read(lockfile)
+      fewest = advisories_for(gem, copy)
+
+      %w[--patch --minor --major].each do |step|
+        break if fewest.zero?
+
+        File.write(lockfile, original)
+        Bundler.with_unbundled_env { Security.capture("bundle", "lock", "--conservative", step, "--update", gem, chdir: copy) }
+        count = advisories_for(gem, copy)
+        best, fewest = File.read(lockfile), count if count < fewest
+      end
+
+      File.write(lockfile, best)
+    end
+
+    def advisories_for(gem, directory) = Security.gem_findings(directory).count { |finding| finding.package == gem }
+
+    def still_vulnerable(findings, directory)
+      remaining = Security.dependency_findings(directory)
+      findings.select { |finding| remaining.key?(finding.id) }
+    end
+
+    def left_by(commit, findings) = Security.with_files_of(commit) { |directory| still_vulnerable(findings, directory) }
+
+    # Pull requests from forks are left out: anyone can open those.
     def pull_requests
-      @pull_requests ||= JSON.parse(Security.run!("gh", "pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,headRefName"))
+      @pull_requests ||= JSON.parse(
+        Security.run!("gh", "pr", "list", "--state", "open", "--limit", "200", "--json", "number,author,headRefName,isCrossRepository")
+      ).reject { |pull_request| pull_request["isCrossRepository"] }
     end
 
-    # Dependabot writes "Bump puma from 8.1.2 to 8.1.5", Renovate "Update
-    # dependency puma to v8.1.5". npm audit names no fixed versions to compare.
+    # Whether an open Dependabot or Renovate pull request already fixes this. Its
+    # lockfiles say so more reliably than its title, which may only name a group.
     def proposed_by_bot?(finding)
-      pull_requests.any? do |pull_request|
-        version = pull_request["title"][/(?:bump|dependency) #{Regexp.escape(finding.package)} (?:from \S+ )?to v?(\d[\w.]*)/i, 1]
-        version && (finding.patched.empty? || finding.fixed_by?(Gem::Version.new(version)))
+      bot_findings.any? { |findings| !findings.include?(finding.id) }
+    end
+
+    def bot_findings
+      @bot_findings ||= pull_requests.select { |pull_request| [ "dependabot", "renovate" ].include?(login(pull_request)) }.map do |pull_request|
+        Security.with_files_of(fetch("refs/pull/#{pull_request['number']}/head")) { |directory| Security.dependency_findings(directory).keys }
       end
+    end
+
+    def login(item) = item.dig("author", "login").to_s.delete_prefix("app/")
+
+    # The commit a remote ref points to, or nil when there is no such ref.
+    def fetch(ref)
+      _, exists = Security.capture("git", "fetch", "--quiet", "--depth=1", "origin", ref)
+      Security.run!("git", "rev-parse", "FETCH_HEAD") if exists
     end
 
     def own_pull_request = pull_requests.find { |pull_request| pull_request["headRefName"] == BRANCH }
 
+    def own_commit = @own_commit ||= fetch(BRANCH)
+
+    # Once a person has committed to the open pull request, it is theirs.
+    def taken_over?
+      !own_pull_request.nil? && Security.run!("git", "log", "-1", "--format=%an", own_commit) != BOT
+    end
+
     # Returns a note for the issue when the pull request could not be opened.
     def open_pull_request(fixed)
       push
-      body = "These gems have known vulnerabilities on `main`. This updates only them, by the smallest version step that fixes each.\n\n#{list(fixed)}\n"
+      body = "These gems have known vulnerabilities on `main`. This updates each by the smallest version step that helps, " \
+        "and no other gem unless it requires one.\n\n#{list(fixed)}\n"
       _, success = if own_pull_request
         Security.capture("gh", "pr", "edit", own_pull_request["number"].to_s, "--body", body)
       else
@@ -216,21 +267,15 @@ module Security
         "or allow it under Settings > Actions > General.\n\n#{list(fixed)}"
     end
 
-    # The branch belongs to this script and is rebuilt from main, unless someone
-    # else has committed to it.
+    # Rebuilds the branch from main, unless it already holds this update.
     def push
-      _, exists = Security.capture("git", "fetch", "--quiet", "--depth=1", "origin", BRANCH)
-      current = exists ? Security.run!("git", "rev-parse", "FETCH_HEAD") : ""
-      return if exists && (author_of(current) != BOT || same_lockfile?(current))
+      return if own_commit && Security.capture("git", "diff", "--quiet", own_commit, "--", "Gemfile.lock").last
 
       Security.run!("git", "switch", "--quiet", "--force-create", BRANCH)
       Security.run!("git", "-c", "user.name=#{BOT}", "-c", "user.email=41898282+#{BOT}@users.noreply.github.com",
         "commit", "--quiet", "--message", PULL_REQUEST_TITLE, "--", "Gemfile.lock")
-      Security.run!("git", "push", "--quiet", "--force-with-lease=#{BRANCH}:#{current}", "origin", BRANCH)
+      Security.run!("git", "push", "--quiet", "--force-with-lease=#{BRANCH}:#{own_commit}", "origin", BRANCH)
     end
-
-    def same_lockfile?(commit) = Security.capture("git", "diff", "--quiet", commit, "--", "Gemfile.lock").last
-    def author_of(revision) = Security.run!("git", "log", "-1", "--format=%an", revision)
 
     def close_pull_request
       return unless own_pull_request
@@ -240,9 +285,9 @@ module Security
     end
 
     def report_issue(findings, note)
-      issues = JSON.parse(Security.run!("gh", "issue", "list", "--state", "open", "--limit", "200", "--json", "number,title"))
-      number = issues.find { |issue| issue["title"] == ISSUE_TITLE }&.fetch("number")&.to_s
-      body = [ note, ("No automatic update fixes these:\n\n#{list(findings)}" if findings.any?) ].compact.join("\n\n")
+      issues = JSON.parse(Security.run!("gh", "issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,author"))
+      number = issues.find { |issue| issue["title"] == ISSUE_TITLE && login(issue) == "github-actions" }&.fetch("number")&.to_s
+      body = [ note, ("The nightly update could not fix these:\n\n#{list(findings)}" if findings.any?) ].compact.join("\n\n")
 
       if body.empty?
         Security.run!("gh", "issue", "close", number, "--comment", "Nothing left that needs a manual fix.") if number
