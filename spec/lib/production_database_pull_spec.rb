@@ -378,7 +378,10 @@ RSpec.describe ProductionDatabasePull do
 
   def commands = runner.calls.map { |call| [ File.basename(call.fetch(:command).first), *call.fetch(:command).drop(1) ] }
 
-  VACUUM = [ "psql", "--no-psqlrc", "--quiet", "--dbname=events_development_import", "--command=VACUUM (FULL, ANALYZE)" ].freeze
+  ERASE = [
+    "psql", "--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "--dbname=events_development_import",
+    "--command=VACUUM (FULL)", "--command=DELETE FROM pg_statistic", "--command=VACUUM (FULL, ANALYZE)"
+  ].freeze
 
   it "gives the import the development name only once it is sanitized" do
     before_sanitizing = nil
@@ -392,7 +395,7 @@ RSpec.describe ProductionDatabasePull do
       drop_import, [ "createdb", "events_development_import" ], a_collection_including("pg_restore", "--dbname=events_development_import")
     ])
     expect(commands.drop(before_sanitizing.size)).to eq([
-      VACUUM,
+      ERASE,
       drop_previous,
       [ "psql", "--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "--single-transaction", "--dbname=postgres",
         "--command=ALTER DATABASE events_development RENAME TO events_development_previous",

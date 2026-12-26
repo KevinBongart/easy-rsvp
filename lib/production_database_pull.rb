@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "etc"
 require "fileutils"
 require "open3"
 require "pathname"
@@ -71,7 +72,7 @@ class ProductionDatabasePull
     clock: Time,
     process_id: Process.pid,
     nonce_generator: SecureRandom,
-    lock_directory: Dir.tmpdir
+    lock_directory: Etc.systmpdir
   )
     @database_config = database_config
     @rails_environment = rails_environment.to_s
@@ -348,10 +349,16 @@ class ProductionDatabasePull
     runner.run!(postgres_bin.join("createdb"), IMPORT_DATABASE, env: postgres_environment)
     restore_production(production_dump, postgres_bin:)
     sanitize_import
-    # Rewritten rows stay in the files, and samples of them in the statistics.
+    erase_original_values(postgres_bin:)
+  end
+
+  # Rewritten rows stay in the files, and samples of them in the statistics.
+  # ANALYZE skips empty tables, so theirs are deleted, which takes a superuser.
+  # The first VACUUM waits out an automatic ANALYZE that began before sanitizing.
+  def erase_original_values(postgres_bin:)
     runner.run!(
-      postgres_bin.join("psql"), "--no-psqlrc", "--quiet", "--dbname=#{IMPORT_DATABASE}",
-      "--command=VACUUM (FULL, ANALYZE)",
+      postgres_bin.join("psql"), "--no-psqlrc", "--quiet", "--set=ON_ERROR_STOP=1", "--dbname=#{IMPORT_DATABASE}",
+      "--command=VACUUM (FULL)", "--command=DELETE FROM pg_statistic", "--command=VACUUM (FULL, ANALYZE)",
       env: postgres_environment
     )
   end
