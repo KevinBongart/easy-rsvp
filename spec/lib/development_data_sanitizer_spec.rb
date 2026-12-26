@@ -158,7 +158,7 @@ RSpec.describe DevelopmentDataSanitizer do
       other = create(:event, body: '<div>Bring a longer description than the other one</div>')
       create_pair(:rsvp, event: other)
       lengths = ->(id) { connection.select_value("SELECT length(body) FROM action_text_rich_texts WHERE record_id = #{id}") }
-      before = [ event, other ].map { |record| [ record.created_at, record.rsvps.ids.sort, lengths.call(record.id) ] }
+      before = [ event, other ].map(&:reload).map { |record| [ record.created_at, record.rsvps.ids.sort, lengths.call(record.id) ] }
 
       sanitize
       ids = Event.order(:created_at, :id).ids
