@@ -628,7 +628,7 @@ dartsass-rails compiles Bootstrap and application SCSS.
 The Node buildpack runs before the Ruby buildpack in `.buildpacks`; keep that
 order. `bin/ci` installs and audits the locked npm graph, then uses Rails'
 `assets:precompile` hooks to build browser dependencies and fingerprint CSS.
-Node 24 is selected by
+Node 26 is selected by
 `.node-version` locally and `package.json` during buildpack deploys.
 
 Application log formatters and Honeybadger notice callbacks redact organizer URL
