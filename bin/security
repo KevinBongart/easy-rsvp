@@ -183,8 +183,9 @@ module Security
       Dir.mktmpdir("security-fixes") do |copy|
         FileUtils.cp([ "Gemfile", "Gemfile.lock", ".ruby-version" ], copy)
         findings.select(&:version).map(&:package).uniq.each { |gem| update_gem(gem, copy) }
+        remaining = still_vulnerable(findings, copy)
         FileUtils.cp(File.join(copy, "Gemfile.lock"), ".")
-        still_vulnerable(findings, copy)
+        remaining
       end
     end
 
@@ -248,7 +249,7 @@ module Security
 
     # Once a person has committed to the open pull request, it is theirs.
     def taken_over?
-      !own_pull_request.nil? && Security.run!("git", "log", "-1", "--format=%an", own_commit) != BOT
+      !own_pull_request.nil? && Security.run!("git", "log", "-1", "--format=%cn", own_commit) != BOT
     end
 
     # Returns a note for the issue when the pull request could not be opened.
@@ -299,7 +300,7 @@ module Security
     end
 
     def list(findings)
-      findings.map { |finding| "- #{finding}#{". Fixed in #{finding.patched.join(' or ')}" if finding.patched.any?}" }.join("\n")
+      findings.map { |finding| "- #{finding}#{". Fixed in #{finding.patched.join(' or ')}" if finding.patched.any?}" }.uniq.join("\n")
     end
   end
 end
