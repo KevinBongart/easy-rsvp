@@ -8,14 +8,19 @@
     {
       "description": "Patch and minor updates to 1.0+ packages merge on their own once every check passes",
       "matchUpdateTypes": ["patch", "minor"],
-      "matchCurrentVersion": "!/^0/",
+      "matchCurrentVersion": "!/^v?0/",
       "automerge": true
     },
     {
       "description": "Below 1.0 a minor release may break the API, so only patches merge on their own",
       "matchUpdateTypes": ["patch"],
-      "matchCurrentVersion": "/^0/",
+      "matchCurrentVersion": "/^v?0/",
       "automerge": true
+    },
+    {
+      "description": "The Action Text package must match the Rails gem",
+      "matchPackageNames": ["rails", "/^@rails//"],
+      "groupName": "Rails"
     },
     {
       "description": "The CI image must have the Ruby that .ruby-version names",
