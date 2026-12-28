@@ -42,7 +42,7 @@ end
 group :test do
   gem "axe-core-rspec", "~> 4.14"
   gem "factory_bot_rails", "~> 6.4"
-  gem "selenium-webdriver", "~> 4.54"
+  gem "selenium-webdriver", "~> 4.55"
   gem "webmock", "~> 4.2"
 end
 
