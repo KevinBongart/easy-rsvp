@@ -1,0 +1,46 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "automergeStrategy": "squash",
+  "platformAutomerge": false,
+  "minimumReleaseAge": "3 days",
+  "packageRules": [
+    {
+      "description": "Patch and minor updates to 1.0+ packages merge on their own once every check passes",
+      "matchUpdateTypes": ["patch", "minor"],
+      "matchCurrentVersion": "!/^v?0/",
+      "automerge": true
+    },
+    {
+      "description": "Below 1.0 a minor release may break the API, so only patches merge on their own",
+      "matchUpdateTypes": ["patch"],
+      "matchCurrentVersion": "/^v?0/",
+      "automerge": true
+    },
+    {
+      "description": "The Action Text package must match the Rails gem",
+      "matchPackageNames": ["rails", "/^@rails//"],
+      "groupName": "Rails"
+    },
+    {
+      "description": "The CI image must have the Ruby that .ruby-version names",
+      "matchPackageNames": ["ruby", "cimg/ruby"],
+      "groupName": "Ruby"
+    },
+    {
+      "description": "A new Ruby, Node or Postgres waits for a person, even when it is only a minor release",
+      "matchPackageNames": ["ruby", "cimg/ruby", "node", "cimg/postgres"],
+      "automerge": false
+    }
+  ],
+  "lockFileMaintenance": {
+    "description": "Never merges on its own: refreshing the lockfile can bring in major versions",
+    "enabled": true,
+    "schedule": ["at any time"],
+    "rebaseWhen": "behind-base-branch"
+  },
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": null,
+    "labels": ["security"]
+  }
+}

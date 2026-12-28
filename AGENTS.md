@@ -529,9 +529,10 @@ shipped dependencies only (`--omit=dev`): development-only lint tooling never
 reaches production and must not block deploys on advisories without a fix.
 `bin/security check` runs Bundler-audit, Brakeman and `npm audit`, and fails only
 for what the branch adds to `main`: what `main` already has is listed and never
-blocks a merge or a deploy. Every night `.github/workflows/security-fixes.yml` runs
-`bin/security fix`, which opens or updates one pull request (branch
-`security-fixes`) with the gem updates and one issue for anything it cannot fix.
+blocks a merge or a deploy. Renovate (`renovate.json`) opens the updates. Most
+patch and minor updates merge, and so deploy, on their own once CI passes. Major
+updates, a new Ruby or Node, and the lockfile refresh, which also updates indirect
+dependencies, wait for a person.
 
 Before merging a substantive pull request, have a context-isolated agent
 independently review the final diff against `origin/main` and these repository
