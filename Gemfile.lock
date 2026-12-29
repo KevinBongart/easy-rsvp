@@ -210,7 +210,7 @@ GEM
       activerecord (>= 4.0)
       hashids (~> 1.0)
     hashids (1.0.6)
-    honeybadger (6.10.2)
+    honeybadger (6.10.3)
       logger
       ostruct
     i18n (1.15.2)
